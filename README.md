@@ -144,3 +144,8 @@ entries disappear after 10 minutes. Delete the file to remove one sooner.
 
 - `statusboard.exe --quit` closes the panel
 - `statusboard.exe --dump file.txt` writes one sample of the data as text
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). The licence does not cover other
+companies' names and mascots.
