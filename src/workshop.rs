@@ -431,10 +431,10 @@ mod tests {
             ("other", Agent::Other, false, Weld, 6.0),
         ];
         for (name, agent, helper, chore, seconds) in cast {
-            film(name, 1, 5, seconds, false, &[(agent, helper, Some(chore))]);
+            film(name, 1, 4, seconds, false, &[(agent, helper, Some(chore))]);
         }
-        film("needs-you", 1, 5, 4.0, false, &[(Agent::Claude, false, None)]);
-        film("arriving", 1, 5, 3.0, true, &[(Agent::Claude, false, Some(Sweeping))]);
+        film("needs-you", 1, 4, 4.0, false, &[(Agent::Claude, false, None)]);
+        film("arriving", 1, 4, 3.0, true, &[(Agent::Claude, false, Some(Sweeping))]);
         let mut everyone: Vec<Scene> = cast.iter().map(|&(_, a, h, c, _)| (a, h, Some(c))).collect();
         everyone.push((Agent::Claude, false, None));
         film("banner", 6, 5, 8.0, false, &everyone);

@@ -20,18 +20,18 @@ Every task gets its own little worker, and the character tells you which AI is o
 
 <table>
   <tr>
-    <td align="center"><img src="docs/sprites/claude.gif" width="150" alt="Blocky orange character typing"><br><b>Claude</b><br>Claude Code sessions</td>
-    <td align="center"><img src="docs/sprites/gpt.gif" width="150" alt="Green robot painting"><br><b>GPT</b><br>Codex and GPT models</td>
-    <td align="center"><img src="docs/sprites/gemini.gif" width="150" alt="Blue-violet sparkle stargazing"><br><b>Gemini</b><br>Gemini CLI, Gemma</td>
-    <td align="center"><img src="docs/sprites/deepseek.gif" width="150" alt="Whale fishing"><br><b>DeepSeek</b><br>DeepSeek models</td>
-    <td align="center"><img src="docs/sprites/mistral.gif" width="150" alt="Sunset-coloured cat playing guitar"><br><b>Mistral</b><br>Mistral, Mixtral, Codestral</td>
+    <td align="center"><img src="docs/sprites/claude.gif" width="120" alt="Blocky orange character typing"><br><b>Claude</b><br>Claude Code sessions</td>
+    <td align="center"><img src="docs/sprites/gpt.gif" width="120" alt="Green robot painting"><br><b>GPT</b><br>Codex and GPT models</td>
+    <td align="center"><img src="docs/sprites/gemini.gif" width="120" alt="Blue-violet sparkle stargazing"><br><b>Gemini</b><br>Gemini CLI, Gemma</td>
+    <td align="center"><img src="docs/sprites/deepseek.gif" width="120" alt="Whale fishing"><br><b>DeepSeek</b><br>DeepSeek models</td>
+    <td align="center"><img src="docs/sprites/mistral.gif" width="120" alt="Sunset-coloured cat playing guitar"><br><b>Mistral</b><br>Mistral, Mixtral, Codestral</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/sprites/qwen.gif" width="150" alt="Capybara making coffee"><br><b>Qwen</b><br>Qwen models</td>
-    <td align="center"><img src="docs/sprites/grok.gif" width="150" alt="Astronaut launching a rocket"><br><b>Grok</b><br>Anything called Grok</td>
-    <td align="center"><img src="docs/sprites/copilot.gif" width="150" alt="Goggled head soldering"><br><b>Copilot</b><br>Anything called Copilot</td>
-    <td align="center"><img src="docs/sprites/llama.gif" width="150" alt="Llama watering a plant"><br><b>Llama</b><br>Any other local model</td>
-    <td align="center"><img src="docs/sprites/other.gif" width="150" alt="Blue robot welding"><br><b>Robot</b><br>Builds, renders, downloads and the like</td>
+    <td align="center"><img src="docs/sprites/qwen.gif" width="120" alt="Capybara making coffee"><br><b>Qwen</b><br>Qwen models</td>
+    <td align="center"><img src="docs/sprites/grok.gif" width="120" alt="Astronaut launching a rocket"><br><b>Grok</b><br>Anything called Grok</td>
+    <td align="center"><img src="docs/sprites/copilot.gif" width="120" alt="Goggled head soldering"><br><b>Copilot</b><br>Anything called Copilot</td>
+    <td align="center"><img src="docs/sprites/llama.gif" width="120" alt="Llama watering a plant"><br><b>Llama</b><br>Any other local model</td>
+    <td align="center"><img src="docs/sprites/other.gif" width="120" alt="Blue robot welding"><br><b>Robot</b><br>Builds, renders, downloads and the like</td>
   </tr>
 </table>
 
@@ -39,9 +39,9 @@ Every task gets its own little worker, and the character tells you which AI is o
 
 <table>
   <tr>
-    <td align="center"><img src="docs/sprites/needs-you.gif" width="150" alt="Character holding up a question mark"><br><b>Needs you</b><br>A session is waiting for your answer</td>
-    <td align="center"><img src="docs/sprites/arriving.gif" width="150" alt="Character dropping in with a puff of dust"><br><b>New task</b><br>Something has just started</td>
-    <td align="center"><img src="docs/sprites/subagent.gif" width="150" alt="Paler character hammering"><br><b>Helper</b><br>A paler Claude is a subagent</td>
+    <td align="center"><img src="docs/sprites/needs-you.gif" width="120" alt="Character holding up a question mark"><br><b>Needs you</b><br>A session is waiting for your answer</td>
+    <td align="center"><img src="docs/sprites/arriving.gif" width="120" alt="Character dropping in with a puff of dust"><br><b>New task</b><br>Something has just started</td>
+    <td align="center"><img src="docs/sprites/subagent.gif" width="120" alt="Paler character hammering"><br><b>Helper</b><br>A paler Claude is a subagent</td>
   </tr>
 </table>
 
