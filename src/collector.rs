@@ -3,7 +3,7 @@
 use crate::claude::{self, ClaudeReader};
 use crate::config::Config;
 use crate::gpu::Gpu;
-use crate::model::{Snapshot, now_ms};
+use crate::model::{Agent, Snapshot, Target, now_ms};
 use crate::procs::Procs;
 use crate::{demo, jobs, others, services, temps};
 use std::collections::{HashMap, VecDeque};
@@ -47,7 +47,28 @@ impl Collector {
         let done_ms = cfg.done_minutes * 60_000;
         let mut sessions = self.claude.sessions(&live, done_ms);
         let (codex, gemini) = self.procs.other_tools();
-        sessions.extend(others::sessions(codex, gemini, done_ms));
+        sessions.extend(others::sessions(codex.is_some(), gemini.is_some(), done_ms));
+
+        // Where a click on each session goes, and which process is whose.
+        let mut claude_targets: HashMap<u32, Target> = HashMap::new();
+        for s in &mut sessions {
+            let hint = s.folder.clone();
+            if let Some(l) = live.iter().find(|l| l.id == s.id) {
+                let pids = self.procs.chain(l.pid);
+                s.target = match &l.app_id {
+                    Some(id) => Target::ClaudeApp { id: id.clone(), pids },
+                    None => Target::Window { pids, hint },
+                };
+                claude_targets.insert(l.pid, s.target.clone());
+            } else if let Some(pid) = match s.agent {
+                Agent::Gpt => codex,
+                Agent::Gemini => gemini,
+                _ => None,
+            } {
+                // For these the title is the project folder, not `folder`.
+                s.target = Target::Window { pids: self.procs.chain(pid), hint: s.title.clone() };
+            }
+        }
         sessions.sort_by(|a, b| a.state.cmp(&b.state).then(b.since_ms.cmp(&a.since_ms)));
 
         let owners: HashMap<u32, String> = live
@@ -70,6 +91,16 @@ impl Collector {
             if let Some(s) = self.services.iter().find(|s| s.name == "Ollama" && s.detail != "no model loaded") {
                 job.title = format!("AI model · {}", s.detail);
                 job.agent = s.agent;
+            }
+        }
+        for job in &mut all_jobs {
+            let Target::Window { pids, .. } = &job.target else { continue };
+            // What a Claude session started leads back to that session. A model
+            // server otherwise leads to its web page.
+            if let Some(session) = pids.iter().find_map(|p| claude_targets.get(p)) {
+                job.target = session.clone();
+            } else if let Some(s) = self.services.iter().find(|s| s.name == job.server && s.target != Target::Nowhere) {
+                job.target = s.target.clone();
             }
         }
         all_jobs.sort_by_key(|j| j.state);

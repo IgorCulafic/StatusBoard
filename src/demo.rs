@@ -1,7 +1,7 @@
 //! Made-up tasks that come and go, so the panel can be shown or recorded without
 //! putting real project names on screen. Temperatures and meters stay real.
 
-use crate::model::{Agent, Job, Kind, Service, Session, Snapshot, State};
+use crate::model::{Agent, Job, Kind, Service, Session, Snapshot, State, Target};
 
 const LOOP_MS: u64 = 60_000;
 
@@ -33,6 +33,8 @@ pub fn apply(s: &mut Snapshot, start: u64, now: u64) {
         .iter()
         .filter(|x| (x.3..x.4).contains(&at))
         .map(|&(agent, title, activity, from, _)| Session {
+            // Made-up tasks lead nowhere.
+            target: Target::Nowhere,
             agent,
             id: format!("demo/{title}"),
             title: title.into(),
@@ -52,6 +54,7 @@ pub fn apply(s: &mut Snapshot, start: u64, now: u64) {
         _ => (State::Done, "Finished — your turn", 42),
     };
     s.sessions.push(Session {
+        target: Target::Nowhere,
         agent: Agent::Claude,
         id: "demo/login".into(),
         title: "Fix the login page".into(),
@@ -68,6 +71,7 @@ pub fn apply(s: &mut Snapshot, start: u64, now: u64) {
         .iter()
         .filter(|x| (x.3..x.4).contains(&at))
         .map(|&(agent, title, detail, from, to)| Job {
+            target: Target::Nowhere,
             agent,
             kind: if agent == Agent::Other { Kind::Work } else { Kind::Ai },
             server: "",
@@ -80,5 +84,5 @@ pub fn apply(s: &mut Snapshot, start: u64, now: u64) {
             gpu: None,
         })
         .collect();
-    s.services = vec![Service { agent: Agent::Qwen, name: "llama.cpp".into(), busy: false, detail: "qwen · ready".into() }];
+    s.services = vec![Service { target: Target::Nowhere, agent: Agent::Qwen, name: "llama.cpp".into(), busy: false, detail: "qwen · ready".into() }];
 }

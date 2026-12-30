@@ -123,6 +123,22 @@ Opening a program does not list it. It has to stay busy:
 Browsers, chat apps, launchers and Windows' own services are never listed. A
 game gets no worker, and on its own it reads **BUSY** rather than WORKING.
 
+## Clicking
+
+Click a card, or the worker on it, to go to what it stands for:
+
+| Card | Where the click takes you |
+|---|---|
+| Claude Code session started in the desktop app | that session, in the app |
+| Session in a terminal or VS Code | its window |
+| Something a Claude session started | that session |
+| A program or script | its window, or the window it was started from |
+| llama.cpp, llama-swap, ComfyUI | their web page |
+| A job you report yourself | its `open` address or folder |
+
+**NEEDS YOU** goes to the session that is waiting. A terminal with several tabs
+comes forward without switching tabs. Demo mode's made-up tasks lead nowhere.
+
 ## Tray icon
 
 The blocky character sits in the hidden icons by the clock and turns amber when
@@ -202,6 +218,9 @@ Any script can drop a JSON file in `%USERPROFILE%\.statusboard\jobs`:
 
 Add `"agent"` (`gpt`, `gemini`, `qwen`, `deepseek`, `mistral`, `grok`,
 `copilot`, `llama`, `claude`, or a model name) to pick the worker.
+
+Add `"open"` (a web address, or a folder such as `C:\\Renders`) to go there when
+the card is clicked. It will not start programs.
 
 `state` can be `working` (default), `waiting`, `done` or `error`. Finished
 entries disappear after 10 minutes. Delete the file to remove one sooner.

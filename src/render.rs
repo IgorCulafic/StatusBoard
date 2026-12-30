@@ -1,7 +1,8 @@
 //! Draws the panel with Direct2D. Layout is in units of a 440-high screen.
 
-use crate::model::{Agent, Job, Kind, Session, Snapshot, State, now_ms};
+use crate::model::{Agent, Job, Kind, Session, Snapshot, State, Target, now_ms};
 use crate::workshop;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F};
@@ -130,15 +131,47 @@ pub struct Frame<'a> {
     pub job_scroll: usize,
     /// When each pixel worker appeared, in the same seconds as `time`.
     pub born: &'a HashMap<String, f32>,
+    /// Where the mouse is, in design units, if it is over the panel.
+    pub pointer: Option<(f32, f32)>,
+}
+
+/// Something on the panel that can be clicked.
+pub struct Hit {
+    /// x, y, width, height in design units.
+    pub area: (f32, f32, f32, f32),
+    pub target: Target,
+}
+
+/// The clickable thing at a point, the last drawn winning.
+pub fn hit_at(hits: &[Hit], (px, py): (f32, f32)) -> Option<&Hit> {
+    hits.iter().rev().find(|h| {
+        let (x, y, w, height) = h.area;
+        (x..x + w).contains(&px) && (y..y + height).contains(&py)
+    })
 }
 
 struct Canvas<'a> {
     rt: &'a ID2D1HwndRenderTarget,
     brush: &'a ID2D1SolidColorBrush,
     fonts: &'a Fonts,
+    pointer: Option<(f32, f32)>,
+    hits: RefCell<Vec<Hit>>,
 }
 
 impl Canvas<'_> {
+    /// Make an area clickable, if it leads anywhere, and light it up while the
+    /// mouse is over it. Call this after drawing what is in it.
+    fn link(&self, (x, y, w, h): (f32, f32, f32, f32), radius: f32, target: &Target) {
+        if *target == Target::Nowhere {
+            return;
+        }
+        if self.pointer.is_some_and(|(px, py)| (x..x + w).contains(&px) && (y..y + h).contains(&py)) {
+            self.fill(rect(x, y, w, h), radius, TEXT, 0.07);
+            self.outline(rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0), radius, TEXT, 0.45, 2.0);
+        }
+        self.hits.borrow_mut().push(Hit { area: (x, y, w, h), target: target.clone() });
+    }
+
     fn paint(&self, rgb: u32, alpha: f32) -> &ID2D1SolidColorBrush {
         unsafe { self.brush.SetColor(&color(rgb, alpha)) };
         self.brush
@@ -164,6 +197,10 @@ impl Canvas<'_> {
         unsafe { self.rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
         if let Some(((x, y, w, h), more)) = overflow {
             self.text(&format!("+{more}"), &self.fonts.title, rect(x, y, w, h), MUTED, Align::Center);
+        }
+        let places = workshop::places(crew.len(), area);
+        for (worker, place) in crew.iter().take(workshop::shown(crew.len())).zip(places) {
+            self.link(place, 8.0, &worker.target);
         }
     }
 
@@ -300,15 +337,16 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn draw(&mut self, hwnd: HWND, width: u32, height: u32, frame: &Frame) {
+    /// Paint a frame and say what in it can be clicked.
+    pub fn draw(&mut self, hwnd: HWND, width: u32, height: u32, frame: &Frame) -> Vec<Hit> {
         if width == 0 || height == 0 {
-            return;
+            return Vec::new();
         }
         if self.target.is_none() && self.create_target(hwnd, width, height).is_err() {
-            return;
+            return Vec::new();
         }
-        let Some((rt, brush)) = &self.target else { return };
-        let canvas = Canvas { rt, brush, fonts: &self.fonts };
+        let Some((rt, brush)) = &self.target else { return Vec::new() };
+        let canvas = Canvas { rt, brush, fonts: &self.fonts, pointer: frame.pointer, hits: RefCell::new(Vec::new()) };
         let design_width = width as f32 * DESIGN_HEIGHT / height as f32;
         let failed = unsafe {
             rt.BeginDraw();
@@ -316,10 +354,22 @@ impl Renderer {
             paint(&canvas, design_width, frame);
             rt.EndDraw(None, None).is_err()
         };
+        let hits = canvas.hits.into_inner();
         if failed {
             self.target = None;
         }
+        hits
     }
+}
+
+/// Where the big status word leads: to the most urgent task in that state.
+fn headline_target(s: &Snapshot, state: State) -> Target {
+    if !matches!(state, State::Waiting | State::Error | State::Done) {
+        return Target::Nowhere;
+    }
+    let sessions = s.sessions.iter().filter(|x| x.state == state).map(|x| &x.target);
+    let jobs = s.jobs.iter().filter(|x| x.state == state).map(|x| &x.target);
+    sessions.chain(jobs).find(|t| **t != Target::Nowhere).cloned().unwrap_or_default()
 }
 
 fn paint(c: &Canvas, width: f32, f: &Frame) {
@@ -428,6 +478,7 @@ fn paint_overview(c: &Canvas, width: f32, f: &Frame) {
         c.workshop(&crew, f, (4.0, 164.0, width - 8.0, 212.0));
         c.text(word, &c.fonts.headline, rect(0.0, 374.0, width, 42.0), word_color, Align::Center);
         c.text(&sub, &c.fonts.body, rect(0.0, 412.0, width, 26.0), MUTED, Align::Center);
+        c.link((8.0, 376.0, width - 16.0, 62.0), 10.0, &headline_target(s, state));
         return;
     }
     match state {
@@ -461,6 +512,7 @@ fn paint_overview(c: &Canvas, width: f32, f: &Frame) {
     }
     c.text(word, &c.fonts.headline, rect(0.0, 340.0, width, 46.0), word_color, Align::Center);
     c.text(&sub, &c.fonts.body, rect(0.0, 388.0, width, 28.0), MUTED, Align::Center);
+    c.link((8.0, 190.0, width - 16.0, 232.0), 14.0, &headline_target(s, state));
 }
 
 fn paint_sessions(c: &Canvas, x: f32, width: f32, f: &Frame) {
@@ -533,6 +585,7 @@ fn paint_session(c: &Canvas, x: f32, y: f32, width: f32, s: &Session, time: f32)
     c.text(&top, &c.fonts.label, rect(rx - 60.0, y + 14.0, right_w + 60.0, 22.0), rgb, Align::Right);
     let font = if quiet { &c.fonts.body } else { &c.fonts.big };
     c.text(&bottom, font, rect(rx, y + 42.0, right_w, 38.0), if quiet { DIM } else { TEXT }, Align::Right);
+    c.link((x, y, width, 90.0), 12.0, &s.target);
 }
 
 fn paint_pc(c: &Canvas, x: f32, width: f32, f: &Frame) {
@@ -560,6 +613,7 @@ fn paint_pc(c: &Canvas, x: f32, width: f32, f: &Frame) {
             c.dot(cx + 15.0, 301.0, 5.0, rgb, p);
             let label = format!("{}: {}", svc.name, svc.detail);
             c.text(&label, &c.fonts.small, rect(cx + 27.0, 287.0, chip - 34.0, 28.0), if svc.busy { TEXT } else { MUTED }, Align::Left);
+            c.link((cx, 287.0, chip, 28.0), 14.0, &svc.target);
         }
     }
 
@@ -600,6 +654,7 @@ fn paint_job(c: &Canvas, x: f32, y: f32, width: f32, j: &Job, time: f32) {
         c.fill(rect(x + 38.0, y + 49.0, width - 52.0, 3.0), 1.5, LINE, 1.0);
         c.fill(rect(x + 38.0, y + 49.0, (width - 52.0) * p, 3.0), 1.5, rgb, 1.0);
     }
+    c.link((x, y, width, 54.0), 10.0, &j.target);
 }
 
 fn paint_meters(c: &Canvas, x: f32, width: f32, f: &Frame) {

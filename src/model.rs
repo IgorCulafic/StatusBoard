@@ -67,8 +67,23 @@ impl Agent {
 
 }
 
+/// Where a click on a task takes you.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Target {
+    #[default]
+    Nowhere,
+    /// A session in the Claude desktop app, by the app's own id for it.
+    ClaudeApp { id: String, pids: Vec<u32> },
+    /// The window of the first of these processes that has one: the task's own
+    /// process, then whatever started it.
+    Window { pids: Vec<u32>, hint: String },
+    /// A web page or a folder.
+    Open(String),
+}
+
 #[derive(Clone, Debug)]
 pub struct Session {
+    pub target: Target,
     pub agent: Agent,
     pub id: String,
     pub title: String,
@@ -118,6 +133,7 @@ impl Job {
 
 #[derive(Clone, Debug)]
 pub struct Job {
+    pub target: Target,
     pub agent: Agent,
     pub kind: Kind,    /// The AI server this process is, under the name its `Service` has.
     pub server: &'static str,
@@ -134,6 +150,8 @@ pub struct Job {
 
 #[derive(Clone, Debug)]
 pub struct Service {
+    /// Its web page, if it has one.
+    pub target: Target,
     pub agent: Agent,
     pub name: String,
     pub busy: bool,

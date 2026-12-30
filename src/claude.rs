@@ -4,7 +4,7 @@
 //! status; the transcript under `~/.claude/projects` shows the current tool.
 //! Nothing here writes to those folders.
 
-use crate::model::{Agent, Session, State, clip, millis, now_ms};
+use crate::model::{Agent, Session, State, Target, clip, millis, now_ms};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -38,6 +38,15 @@ pub struct Live {
     pub status_at: u64,
     pub prompted_at: u64,
     pub waiting_for: String,
+    /// The desktop app's id, for a session that was started in it.
+    pub app_id: Option<String>,
+}
+
+/// Only ids of the shape the app uses go into a link to it.
+fn app_id(id: &str) -> Option<String> {
+    let rest = id.strip_prefix("local_")?;
+    let plain = (1..=64).contains(&rest.len()) && rest.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
+    plain.then(|| id.to_string())
 }
 
 fn claude_dir() -> PathBuf {
@@ -65,6 +74,7 @@ pub fn session_files() -> Vec<Live> {
                 status_at: v["statusUpdatedAt"].as_u64().or(v["startedAt"].as_u64()).unwrap_or(0),
                 prompted_at: v["promptedAt"].as_u64().unwrap_or(0),
                 waiting_for: s("waitingFor"),
+                app_id: (v["entrypoint"] == "claude-desktop").then(|| app_id(&s("hostSessionId"))).flatten(),
             })
         })
         .collect()
@@ -125,7 +135,7 @@ impl ClaudeReader {
             activity = format!("{agents} {plural} · {activity}");
         }
 
-        Session { id: l.id.clone(), title, folder, state, activity, since_ms, took_ms, agents, agent: Agent::Claude }
+        Session { id: l.id.clone(), title, folder, state, activity, since_ms, took_ms, agents, agent: Agent::Claude, target: Target::Nowhere }
     }
 
     fn transcript(&mut self, id: &str) -> Option<PathBuf> {
@@ -287,6 +297,14 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(parse_tail(&tail).unwrap().text, "Build it");
+    }
+
+    #[test]
+    fn only_the_apps_own_ids_go_into_a_link() {
+        assert!(app_id("local_01234567-89ab-cdef-0123-456789abcdef").is_some());
+        for bad in ["", "local_", "01234567","local_a&b=c", "local_x/y", "local_a b"] {
+            assert_eq!(app_id(bad), None, "{bad}");
+        }
     }
 
     #[test]

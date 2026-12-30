@@ -3,9 +3,10 @@
 //!
 //! `{"title": "Render", "detail": "frame 12/90", "progress": 13, "state": "working"}`
 //! `state` is working (default), waiting, done or error. `agent` (claude, gpt,
-//! gemini, qwen, ...) picks which character works on it.
+//! gemini, qwen, ...) picks which character works on it. `open` is a web
+//! address or folder to go to when the card is clicked.
 
-use crate::model::{Agent, Job, Kind, State, clip, millis, now_ms};
+use crate::model::{Agent, Job, Kind, State, Target, clip, millis, now_ms};
 use serde_json::Value;
 use std::fs;
 
@@ -48,6 +49,7 @@ pub fn read() -> Vec<Job> {
                 .map(str::to_string)
                 .unwrap_or_else(|| e.path().file_stem().unwrap_or_default().to_string_lossy().into_owned());
             Some(Job {
+                target: open_target(v["open"].as_str().unwrap_or("")),
                 server: "",
                 agent: Agent::from_name(v["agent"].as_str().unwrap_or("")),
                 kind: match Agent::from_name(v["agent"].as_str().unwrap_or("")) {
@@ -66,6 +68,28 @@ pub fn read() -> Vec<Job> {
         .collect();
     jobs.sort_by(|a, b| a.state.cmp(&b.state).then(b.since_ms.cmp(&a.since_ms)));
     jobs
+}
+
+/// Web pages and folders only: a click must never run something a file named.
+fn open_target(what: &str) -> Target {
+    let web = what.starts_with("http://") || what.starts_with("https://");
+    // A drive letter, so that nothing reaches out over the network.
+    let folder = what.get(1..3) == Some(":\\") && std::path::Path::new(what).is_dir();
+    if web || folder { Target::Open(what.to_string()) } else { Target::Nowhere }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reported_job_cannot_name_a_program_to_run() {
+        assert!(matches!(open_target("https://example.com/build/7"), Target::Open(_)));
+        assert!(matches!(open_target("C:\\Windows"), Target::Open(_)));
+        for bad in ["", "C:\\Windows\\notepad.exe", "notepad", "file:///C:/x.bat", r"\\server\share"] {
+            assert_eq!(open_target(bad), Target::Nowhere, "{bad}");
+        }
+    }
 }
 
 /// Windows PowerShell writes UTF-16 by default, so accept that too.

@@ -16,6 +16,7 @@ mod demo;
 mod gpu;
 mod jobs;
 mod model;
+mod open;
 mod others;
 mod procs;
 mod render;
@@ -41,6 +42,7 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result, w};
@@ -70,6 +72,8 @@ const CMD_SOUNDS: usize = 12;
 const CMD_SCREEN: usize = 100;
 /// Sent by a second copy to the one already running.
 const WM_SHOW_PANEL: u32 = WM_APP + 2;
+/// The mouse has left the panel (the `windows` crate files this under controls).
+const WM_MOUSELEAVE: u32 = 0x02A3;
 struct App {
     renderer: Renderer,
     shared: Arc<Mutex<Snapshot>>,
@@ -89,6 +93,10 @@ struct App {
     tray: tray::Tray,
     /// "Show" was asked for while its screen is off, so borrow another.
     forced: bool,
+    /// What can be clicked, as last painted.
+    hits: Vec<render::Hit>,
+    /// Where the mouse is, in design units, while it is over the panel.
+    pointer: Option<(f32, f32)>,
 }
 
 thread_local! {
@@ -185,6 +193,8 @@ fn run() -> Result<()> {
                 born: HashMap::new(),
                 tray: tray::Tray::new(),
                 forced: false,
+                hits: Vec::new(),
+                pointer: None,
             })
         });
 
@@ -359,12 +369,65 @@ fn paint(hwnd: HWND) {
             flash,
             session_scroll: app.session_scroll,
             job_scroll: app.job_scroll,
+            pointer: app.pointer,
         };
-        app.renderer.draw(hwnd, rc.right as u32, rc.bottom as u32, &frame);
+        app.hits = app.renderer.draw(hwnd, rc.right as u32, rc.bottom as u32, &frame);
     });
     unsafe {
         let _ = EndPaint(hwnd, &ps);
     }
+}
+
+/// A point in the window's own pixels, in design units.
+fn design_point(hwnd: HWND, x: i32, y: i32) -> Option<(f32, f32)> {
+    let mut rc = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut rc);
+    }
+    let scale = DESIGN_HEIGHT / rc.bottom as f32;
+    (rc.bottom > 0).then(|| (x as f32 * scale, y as f32 * scale))
+}
+
+fn client_point(hwnd: HWND, lparam: LPARAM) -> Option<(f32, f32)> {
+    design_point(hwnd, lparam.0 as u16 as i16 as i32, (lparam.0 >> 16) as u16 as i16 as i32)
+}
+
+/// Light up whatever is under the mouse, or nothing once it has gone.
+fn hover(hwnd: HWND, pointer: Option<(f32, f32)>) {
+    with_app(|app| app.pointer = pointer);
+    unsafe {
+        if pointer.is_some() {
+            let mut leave = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            let _ = TrackMouseEvent(&mut leave);
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+fn click(hwnd: HWND, lparam: LPARAM) {
+    let Some(point) = client_point(hwnd, lparam) else { return };
+    let target = with_app(|app| render::hit_at(&app.hits, point).map(|h| h.target.clone())).flatten();
+    // Outside the borrow: raising a window can send this one messages.
+    if let Some(target) = target {
+        open::go(&target);
+    }
+}
+
+/// A hand over anything that can be clicked.
+fn pointing_at_link(hwnd: HWND) -> bool {
+    let mut p = POINT::default();
+    unsafe {
+        if GetCursorPos(&mut p).is_err() || !ScreenToClient(hwnd, &mut p).as_bool() {
+            return false;
+        }
+    }
+    let Some(point) = design_point(hwnd, p.x, p.y) else { return false };
+    with_app(|app| render::hit_at(&app.hits, point).is_some()) == Some(true)
 }
 
 /// Mouse wheel over either list. Windows sends it to the window under the
@@ -553,6 +616,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_RBUTTONUP => menu(hwnd),
         WM_MOUSEWHEEL => wheel(hwnd, wparam, lparam),
+        WM_MOUSEMOVE => hover(hwnd, client_point(hwnd, lparam)),
+        WM_MOUSELEAVE => hover(hwnd, None),
+        WM_LBUTTONUP => click(hwnd, lparam),
+        WM_SETCURSOR if (lparam.0 as u32 & 0xFFFF) == HTCLIENT && pointing_at_link(hwnd) => {
+            unsafe {
+                if let Ok(hand) = LoadCursorW(None, IDC_HAND) {
+                    SetCursor(Some(hand));
+                }
+            }
+            return LRESULT(1);
+        }
         tray::MESSAGE => match lparam.0 as u32 {
             WM_LBUTTONUP => {
                 let visible = unsafe { IsWindowVisible(hwnd).as_bool() };

@@ -1,7 +1,7 @@
 //! Turns the process list into "what is this PC busy with".
 
 use crate::config::Config;
-use crate::model::{Agent, Job, Kind, State, now_ms};
+use crate::model::{Agent, Job, Kind, State, Target, now_ms};
 use std::collections::{HashMap, HashSet};
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -83,9 +83,13 @@ struct Group {
     vram: u64,
     count: u32,
     owner: Option<String>,
+    /// The hardest working process of the group, and how hard that is.
+    lead: (u32, f32),
 }
 
 struct Track {
+    /// The lead process and everything that started it.
+    pids: Vec<u32>,
     agent: Agent,
     kind: Kind,
     bar: Bar,
@@ -149,22 +153,39 @@ impl Procs {
         self.sys.processes().values().any(|p| base_name(p).starts_with(prefix))
     }
 
-    /// Whether Codex and Gemini CLI are running.
-    pub fn other_tools(&self) -> (bool, bool) {
-        let (mut codex, mut gemini) = (false, false);
-        for p in self.sys.processes().values() {
+    /// The processes of Codex and Gemini CLI, if they are running.
+    pub fn other_tools(&self) -> (Option<u32>, Option<u32>) {
+        let (mut codex, mut gemini) = (None, None);
+        for (pid, p) in self.sys.processes() {
+            let pid = Some(pid.as_u32());
             match base_name(p).as_str() {
-                "codex" => codex = true,
-                "gemini" => gemini = true,
+                "codex" => codex = pid,
+                "gemini" => gemini = pid,
                 name @ ("node" | "bun") => match agent_of(name, &args_of(p)) {
-                    Agent::Gemini => gemini = true,
-                    Agent::Gpt => codex = true,
+                    Agent::Gemini => gemini = pid,
+                    Agent::Gpt => codex = pid,
                     _ => {}
                 },
                 _ => {}
             }
         }
         (codex, gemini)
+    }
+
+    /// A process and those that started it, nearest first, stopping short of
+    /// Windows itself.
+    pub fn chain(&self, pid: u32) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut next = self.sys.process(Pid::from_u32(pid));
+        while let Some(p) = next {
+            if out.len() == 12 || matches!(base_name(p).as_str(), "explorer" | "services" | "svchost" | "wininit" | "winlogon") {
+                break;
+            }
+            out.push(p.pid().as_u32());
+            // A parent younger than its child is a reused number, not a parent.
+            next = p.parent().and_then(|id| self.sys.process(id)).filter(|up| up.start_time() <= p.start_time());
+        }
+        out
     }
 
     /// Is this pid still a Claude Code process?
@@ -241,7 +262,10 @@ impl Procs {
             );
             let group = groups
                 .entry(what.key.clone())
-                .or_insert_with(|| Group { what, core_pct: 0.0, gpu: 0.0, vram: 0, count: 0, owner: None });
+                .or_insert_with(|| Group { what, core_pct: 0.0, gpu: 0.0, vram: 0, count: 0, owner: None, lead: (pid, 0.0) });
+            if core_pct + g > group.lead.1 {
+                group.lead = (pid, core_pct + g);
+            }
             group.core_pct += core_pct;
             group.gpu += g;
             group.vram += vram.get(&pid).copied().unwrap_or(0);
@@ -273,7 +297,9 @@ impl Procs {
             if g.count > 1 {
                 detail.push(format!("{} processes", g.count));
             }
+            let pids = self.chain(g.lead.0);
             let t = self.tracks.entry(key).or_insert_with(|| Track {
+                pids: Vec::new(),
                 agent: g.what.agent,
                 kind: g.what.kind,
                 bar: g.what.bar,
@@ -287,6 +313,7 @@ impl Procs {
                 gpu: 0.0,
             });
             t.busy_again(now);
+            t.pids = pids;
             t.title = title;
             t.detail = detail.join(" · ");
             t.cpu = cpu;
@@ -306,6 +333,7 @@ impl Procs {
             if work && t.listed() && t.last - t.first >= REPORT_MS {
                 self.finished.retain(|j| j.title != t.title);
                 self.finished.push(Job {
+                    target: Target::Window { pids: t.pids, hint: String::new() },
                     agent: t.agent,
                     kind: t.kind,
                     server: "",
@@ -326,6 +354,7 @@ impl Procs {
             .values()
             .filter(|t| t.listed())
             .map(|t| Job {
+                target: Target::Window { pids: t.pids.clone(), hint: String::new() },
                 agent: t.agent,
                 kind: t.kind,
                 server: t.server,
@@ -632,7 +661,7 @@ mod tests {
         assert!(!Bar::Heavy.busy(400.0, 8.0, 25.0));
         let mut t = Track {
             agent: Agent::Other, kind: Kind::Load, bar: Bar::Heavy, server: "", title: String::new(),
-            detail: String::new(), first: 0, last: 0, hits: 0, cpu: 0.0, gpu: 0.0,
+            detail: String::new(), first: 0, last: 0, hits: 0, cpu: 0.0, gpu: 0.0, pids: Vec::new(),
         };
         // Short bursts with gaps never add up.
         for burst in 0..10 {

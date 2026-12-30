@@ -4,7 +4,7 @@
 
 use crate::claude::read_tail;
 use crate::config::home;
-use crate::model::{Agent, Session, State, clip, millis, now_ms};
+use crate::model::{Agent, Session, State, Target, clip, millis, now_ms};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -78,6 +78,7 @@ fn session(
     };
     let activity = if turn.state == State::Done { "Finished — your turn".into() } else { turn.activity };
     Some(Session {
+        target: Target::Nowhere,
         agent,
         id: format!("{tool}/{}", path.display()),
         title: folder.unwrap_or_else(|| tool.to_string()),

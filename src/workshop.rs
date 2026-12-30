@@ -4,7 +4,7 @@
 
 use crate::characters::{self, INK};
 use crate::chores::{self, CHORES, Chore, Who};
-use crate::model::{Agent, Kind, Service, Snapshot, State};
+use crate::model::{Agent, Kind, Service, Snapshot, State, Target};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug)]
@@ -15,6 +15,8 @@ pub struct Worker {
     /// A Claude subagent rather than a session of its own.
     pub helper: bool,
     pub waiting: bool,
+    /// Where a click on them goes: to their task.
+    pub target: Target,
 }
 
 /// Who should be on the floor right now.
@@ -25,9 +27,12 @@ pub fn crew(s: &Snapshot) -> Vec<Worker> {
         if !waiting && x.state != State::Working {
             continue;
         }
-        out.push(Worker { key: x.id.clone(), agent: x.agent, helper: false, waiting });
+        out.push(Worker { key: x.id.clone(), agent: x.agent, helper: false, waiting, target: x.target.clone() });
         if !waiting {
-            let helpers = (0..x.agents).map(|i| Worker { key: format!("{}/{i}", x.id), agent: x.agent, helper: true, waiting });
+            let helpers = (0..x.agents).map(|i| {
+                let key = format!("{}/{i}", x.id);
+                Worker { key, agent: x.agent, helper: true, waiting, target: x.target.clone() }
+            });
             out.extend(helpers);
         }
     }
@@ -68,11 +73,11 @@ pub fn crew(s: &Snapshot) -> Vec<Worker> {
             }
             format!("model/{}/{}", j.server, number(j.server))
         };
-        out.push(Worker { key, agent, helper: false, waiting: j.state == State::Waiting });
+        out.push(Worker { key, agent, helper: false, waiting: j.state == State::Waiting, target: j.target.clone() });
     }
     for x in busy {
         let key = format!("model/{}/{}", x.name, number(x.name.as_str()));
-        out.push(Worker { key, agent: x.agent, helper: false, waiting: false });
+        out.push(Worker { key, agent: x.agent, helper: false, waiting: false, target: x.target.clone() });
     }
     // Two tasks with one name must not move in lockstep.
     let mut keys = HashSet::new();
@@ -162,6 +167,31 @@ fn chore_at(seed: u64, time: f32) -> Chore {
     CHORES[((seed >> 8).wrapping_add(turn.wrapping_mul(7)) % CHORES.len() as u64) as usize]
 }
 
+/// The box (x, y, width, height) of each scene for a crew of `count` in `area`.
+/// When they do not all fit, the last box is for "+N".
+pub fn places(count: usize, area: (f32, f32, f32, f32)) -> Vec<(f32, f32, f32, f32)> {
+    let slots = count.min(MOST);
+    if slots == 0 {
+        return Vec::new();
+    }
+    let (cols, cell) = grid(slots);
+    let (w, h) = (GRID_W * cell, GRID_H * cell);
+    let top = (area.1 + (area.3 - h * slots.div_ceil(cols) as f32) / 2.0).round();
+    (0..slots)
+        .map(|i| {
+            let row = i / cols;
+            let in_row = (slots - row * cols).min(cols);
+            let left = area.0 + (area.2 - w * in_row as f32) / 2.0;
+            ((left + (i % cols) as f32 * w).round(), top + row as f32 * h, w, h)
+        })
+        .collect()
+}
+
+/// How many of a crew of `count` get a scene of their own.
+pub fn shown(count: usize) -> usize {
+    if count > MOST { MOST - 1 } else { count }
+}
+
 /// Draw the crew inside `area` (x, y, width, height). `born` is when each worker
 /// appeared. Returns where to write "+N" and N, if they did not all fit.
 pub fn draw(
@@ -171,34 +201,18 @@ pub fn draw(
     time: f32,
     area: (f32, f32, f32, f32),
 ) -> Option<((f32, f32, f32, f32), usize)> {
-    let shown = if crew.len() > MOST { MOST - 1 } else { crew.len() };
-    let slots = if crew.len() > MOST { MOST } else { shown };
-    if slots == 0 {
-        return None;
-    }
-    let (cols, cell) = grid(slots);
-    let rows = slots.div_ceil(cols);
-    let (w, h) = (GRID_W * cell, GRID_H * cell);
-    let top = (area.1 + (area.3 - h * rows as f32) / 2.0).round();
-    let place = |i: usize| {
-        let row = i / cols;
-        let in_row = (slots - row * cols).min(cols);
-        let left = area.0 + (area.2 - w * in_row as f32) / 2.0;
-        ((left + (i % cols) as f32 * w).round(), top + row as f32 * h)
-    };
+    let shown = shown(crew.len());
+    let places = places(crew.len(), area);
 
-    for (i, worker) in crew.iter().take(shown).enumerate() {
-        let (x, y) = place(i);
+    for (worker, &(x, y, w, _)) in crew.iter().take(shown).zip(&places) {
+        let cell = w / GRID_W;
         let age = time - born.get(&worker.key).copied().unwrap_or(-10.0);
         let seed = hash(&worker.key);
         let chore = (!worker.waiting).then(|| chore_at(seed, time));
         let t = time + (seed % 1000) as f32 / 100.0;
         scene(put, (x, y, cell), worker.agent, worker.helper, chore, seed, t, age);
     }
-    (crew.len() > shown).then(|| {
-        let (x, y) = place(shown);
-        ((x, y, w, h), crew.len() - shown)
-    })
+    (crew.len() > shown).then(|| (places[shown], crew.len() - shown))
 }
 
 /// One worker at (x, y) with cells `cell` wide. No chore means waiting for you.
@@ -303,16 +317,16 @@ fn question(p: &Pen, t: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Job, Session};
+    use crate::model::{Job, Session, Target};
 
     fn session(id: &str, agent: Agent, state: State, agents: usize) -> Session {
         let empty = String::new;
-        Session { id: id.into(), title: empty(), folder: empty(), state, activity: empty(), since_ms: 0, took_ms: None, agents, agent }
+        Session { id: id.into(), title: empty(), folder: empty(), state, activity: empty(), since_ms: 0, took_ms: None, agents, agent, target: Target::Nowhere }
     }
 
     fn process(agent: Agent) -> Job {
         let empty = String::new;
-        Job { title: empty(), detail: empty(), state: State::Working, since_ms: 0, progress: None, cpu: Some(1.0), gpu: None, agent, server: "", kind: Kind::Ai }
+        Job { title: empty(), detail: empty(), state: State::Working, since_ms: 0, progress: None, cpu: Some(1.0), gpu: None, agent, server: "", kind: Kind::Ai, target: Target::Nowhere }
     }
 
     #[test]
@@ -323,7 +337,7 @@ mod tests {
                 session("b", Agent::Gemini, State::Waiting, 0),
                 session("c", Agent::Claude, State::Done, 0),
             ],
-            services: vec![Service { name: "llama".into(), busy: true, detail: String::new(), agent: Agent::Qwen }],
+            services: vec![Service { target: Target::Nowhere, name: "llama".into(), busy: true, detail: String::new(), agent: Agent::Qwen }],
             ..Default::default()
         };
         let cast: Vec<(Agent, bool, bool)> = crew(&s).iter().map(|w| (w.agent, w.helper, w.waiting)).collect();
@@ -341,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_model_process_and_its_server_are_one_worker() {
-        let server = |name: &str, busy, agent| Service { name: name.into(), busy, detail: String::new(), agent };
+        let server = |name: &str, busy, agent| Service { name: name.into(), busy, detail: String::new(), agent, target: Target::Nowhere };
         let process_of = |agent, server| Job { server, ..process(agent) };
         let cast = |jobs, services| -> Vec<(String, Agent)> {
             crew(&Snapshot { jobs, services, ..Default::default() }).into_iter().map(|w| (w.key, w.agent)).collect()
