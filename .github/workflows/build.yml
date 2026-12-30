@@ -1,0 +1,79 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest }
+          - { name: windows-arm64, os: windows-11-arm }
+          # The oldest Ubuntu on offer, so the program also runs on older systems.
+          - { name: linux-x64, os: ubuntu-22.04 }
+          - { name: linux-arm64, os: ubuntu-22.04-arm }
+          - { name: macos-arm64, os: macos-latest }
+          - { name: macos-x64, os: macos-15-intel }
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update
+      - run: cargo test --release
+      - run: cargo build --release
+
+      # Start the real program and check that it looks right and closes.
+      - name: Try it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+          Start-Process target/release/statusboard.exe -ArgumentList '--dump', 'shots/dump.txt' -Wait
+          if (-not (Select-String -Path shots/dump.txt -Pattern 'SCREENS' -Quiet)) { throw 'no dump' }
+
+      - name: Try it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy xvfb openbox imagemagick xdotool fonts-dejavu-core \
+            libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+          mkdir -p shots "$HOME/.statusboard"
+          echo '{"demo": true}' > "$HOME/.statusboard/config.json"
+          target/release/statusboard --render shots/render.png
+          # A screen the size of the bar the panel is made for.
+          xvfb-run -a -s "-screen 0 1920x440x24" bash .github/try-linux.sh
+
+      - name: Try it (macOS)
+        if: runner.os == 'macOS'
+        run: bash .github/try-macos.sh
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          case "${{ matrix.name }}" in
+            windows-x64) cp target/release/statusboard.exe dist/StatusBoard.exe ;;
+            windows-arm64) cp target/release/statusboard.exe dist/StatusBoard-arm64.exe ;;
+            linux-*) tar -czf "dist/statusboard-${{ matrix.name }}.tar.gz" -C target/release statusboard ;;
+            macos-*) bash .github/bundle-macos.sh "dist/StatusBoard-${{ matrix.name }}.zip" ;;
+          esac
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.name }}-screens
+          path: shots/*
+          if-no-files-found: ignore

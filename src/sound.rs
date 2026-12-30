@@ -4,9 +4,7 @@
 
 use crate::config::data_dir;
 use std::path::PathBuf;
-use std::sync::OnceLock;
-use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_MEMORY, SND_NODEFAULT};
-use windows::core::PCWSTR;
+pub use imp::play;
 
 #[derive(Clone, Copy)]
 pub enum Sound {
@@ -64,25 +62,68 @@ fn wav(notes: &[Note]) -> Vec<u8> {
     out
 }
 
-/// Start playing and return at once.
-pub fn play(sound: Sound) {
-    let flags = SND_ASYNC | SND_NODEFAULT;
-    let (file, notes) = match sound {
+/// The file name of a sound, and the built-in notes for it.
+fn parts(sound: Sound) -> (&'static str, &'static [Note]) {
+    match sound {
         Sound::Finished => ("finished.wav", &FINISHED),
         Sound::NeedsYou => ("needs-you.wav", &NEEDS_YOU),
-    };
-    let own = folder().join(file);
-    if own.is_file() {
-        let path: Vec<u16> = own.to_string_lossy().encode_utf16().chain([0]).collect();
-        if unsafe { PlaySoundW(PCWSTR(path.as_ptr()), None, SND_FILENAME | flags) }.as_bool() {
-            return;
+    }
+}
+
+/// `play` starts a sound and returns at once.
+#[cfg(windows)]
+mod imp {
+    use super::{Sound, folder, parts, wav};
+    use std::sync::OnceLock;
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_MEMORY, SND_NODEFAULT};
+    use windows::core::PCWSTR;
+
+    pub fn play(sound: Sound) {
+        let flags = SND_ASYNC | SND_NODEFAULT;
+        let (file, notes) = parts(sound);
+        let own = folder().join(file);
+        if own.is_file() {
+            let path = crate::wide(&own.to_string_lossy());
+            if unsafe { PlaySoundW(PCWSTR(path.as_ptr()), None, SND_FILENAME | flags) }.as_bool() {
+                return;
+            }
+        }
+        // Kept for good: Windows reads it while it plays.
+        static BUILT: [OnceLock<Vec<u8>>; 2] = [OnceLock::new(), OnceLock::new()];
+        let bytes = BUILT[sound as usize].get_or_init(|| wav(notes));
+        unsafe {
+            let _ = PlaySoundW(PCWSTR(bytes.as_ptr().cast()), None, SND_MEMORY | flags);
         }
     }
-    // Kept for good: Windows reads it while it plays.
-    static BUILT: [OnceLock<Vec<u8>>; 2] = [OnceLock::new(), OnceLock::new()];
-    let bytes = BUILT[sound as usize].get_or_init(|| wav(notes));
-    unsafe {
-        let _ = PlaySoundW(PCWSTR(bytes.as_ptr().cast()), None, SND_MEMORY | flags);
+}
+
+#[cfg(unix)]
+mod imp {
+    use super::{Sound, folder, parts, wav};
+    use crate::config::data_dir;
+    use std::process::{Command, Stdio};
+
+    /// The system's own players: PulseAudio, PipeWire, then plain ALSA.
+    const PLAYERS: &[&str] = if cfg!(target_os = "macos") { &["afplay"] } else { &["paplay", "pw-play", "aplay"] };
+
+    pub fn play(sound: Sound) {
+        let (file, notes) = parts(sound);
+        std::thread::spawn(move || {
+            let mut path = folder().join(file);
+            if !path.is_file() {
+                // The players want a file, so the built-in sound is written out.
+                let cache = data_dir().join("cache");
+                let _ = std::fs::create_dir_all(&cache);
+                path = cache.join(file);
+                if !path.is_file() && std::fs::write(&path, wav(notes)).is_err() {
+                    return;
+                }
+            }
+            let quiet = |p: &str| {
+                Command::new(p).arg(&path).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+            };
+            PLAYERS.iter().any(|p| quiet(p));
+        });
     }
 }
 

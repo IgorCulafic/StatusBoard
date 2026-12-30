@@ -4,11 +4,13 @@
   <img src="docs/sprites/banner.gif" width="900" alt="A dozen little pixel characters, each busy with something">
 </p>
 
-A native Windows (Rust, Direct2D) panel for a small long screen. It shows what
-Claude Code, other AI tools and this PC are working on.
+A native panel (written in Rust) for a small long screen. It shows what Claude
+Code, other AI tools and this computer are working on. It runs on Windows, Linux
+and macOS, on Intel, AMD and ARM processors.
 
-**[Download StatusBoard for Windows](https://github.com/IgorCulafic/StatusBoard/releases/latest)**:
-one `.exe`, nothing else to install. [How to use it](#download-and-run).
+**[Download StatusBoard](https://github.com/IgorCulafic/StatusBoard/releases/latest)**
+and see [how to use it](#download-and-run). On Windows, the CPU temperature also
+needs [a free monitoring tool](#cpu-temperature).
 
 ![The panel on its screen with every character at work](docs/photos/photo-7.jpg)
 
@@ -75,28 +77,72 @@ More photos: [on the desk](docs/photos/photo-3.jpg),
 
 ## Download and run
 
-No programming needed. You need Windows 10 or 11.
+No programming needed. Pick your file from the
+[latest release](https://github.com/IgorCulafic/StatusBoard/releases/latest):
 
-1. Get `StatusBoard.exe` from the
-   [latest release](https://github.com/IgorCulafic/StatusBoard/releases/latest).
-2. Move it to a folder where it can stay, for example `Documents\StatusBoard`.
-3. Double-click it. The program is not code-signed, so Windows may say it
+| Your computer | File |
+|---|---|
+| Windows 10 or 11 | `StatusBoard.exe` |
+| Windows on ARM | `StatusBoard-arm64.exe` |
+| Linux, Intel or AMD | `statusboard-linux-x64.tar.gz` |
+| Linux on 64-bit ARM, such as a Raspberry Pi | `statusboard-linux-arm64.tar.gz` |
+| Mac with Apple silicon | `StatusBoard-macos-arm64.zip` |
+| Mac with an Intel processor | `StatusBoard-macos-x64.zip` |
+
+The panel shows what runs on the computer it is on. A Raspberry Pi with a long
+screen shows the Pi's own work, not that of another PC.
+
+### Windows
+
+1. Move the `.exe` to a folder where it can stay, for example
+   `Documents\StatusBoard`.
+2. Double-click it. The program is not code-signed, so Windows may say it
    "protected your PC": click **More info**, then **Run anyway**.
-4. The panel appears on your long screen, or as a strip along the bottom of your
+3. The panel appears on your long screen, or as a strip along the bottom of your
    main one. A blocky character also appears by the clock (you may need to click
    the **^** arrow to see it). Right-click it for the settings.
-5. To have it start with Windows, tick **Start with Windows** in that menu.
+4. To have it start with Windows, tick **Start with Windows** in that menu.
+5. For the CPU temperature, see [CPU temperature](#cpu-temperature).
 
-Nothing to see yet? Tick **Demo mode** in the same menu to watch it with made-up
-tasks.
+### Linux
 
-To remove it: untick **Start with Windows**, choose **Exit**, then delete the
-`.exe` and the folder `%USERPROFILE%\.statusboard`.
+```sh
+tar -xzf statusboard-linux-x64.tar.gz
+./statusboard
+```
+
+The panel fills your long screen, or opens as a normal window if there is none.
+Right-click it for the settings, including **Start at login**. For sounds it uses
+`paplay`, `pw-play` or `aplay`. For a click to bring another program forward it
+needs `xdotool`, and that only works on X11, not Wayland.
+
+### macOS
+
+1. Unzip the file and move `StatusBoard` to Applications.
+2. The app has no paid developer signature, so the first time macOS will refuse
+   to open it. Open **System Settings > Privacy & Security** and choose **Open
+   Anyway**.
+3. Right-click the panel for the settings, including **Start at login**.
+
+Nothing to see yet? Tick **Demo mode** in the menu to watch it with made-up tasks.
+
+To remove it: untick the start-up setting, quit it from the menu, then delete the
+program and the `.statusboard` folder in your home folder.
+
+## How the systems differ
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Settings menu | tray icon or right-click | right-click | right-click |
+| Click a card | goes to it | links and folders; windows on X11 with `xdotool` | links and folders; brings the app forward |
+| CPU temperature | needs a monitoring tool | built in | built in, where the Mac reports it |
+| GPU | load, VRAM and temperature (NVIDIA) | NVIDIA the same; AMD too | load only |
+| GPU use per program | any make | NVIDIA | not available |
 
 ## Build and run
 
-Needs Windows 10 or 11 and [Rust](https://rustup.rs) 1.88 or newer. From the
-project folder:
+Needs [Rust](https://rustup.rs) 1.88 or newer. On Windows, from the project
+folder:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
@@ -105,6 +151,13 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 This builds, tests and installs the program to
 `%USERPROFILE%\.statusboard\statusboard.exe`, then starts it from there, so it
 keeps working if the source folder moves or its drive is locked.
+
+On Linux and macOS:
+
+```sh
+cargo build --release
+./target/release/statusboard
+```
 
 It picks the widest screen (3:1 or wider) on its own.
 
@@ -141,8 +194,8 @@ comes forward without switching tabs. Demo mode's made-up tasks lead nowhere.
 
 ## Tray icon
 
-The blocky character sits in the hidden icons by the clock and turns amber when
-something needs you. Hover it for the current status.
+On Windows, the blocky character sits in the hidden icons by the clock and turns
+amber when something needs you. Hover it for the current status.
 
 - **Left-click:** show or hide the panel. Starting the program again also shows it.
 - **Right-click** (or right-click the panel): show/hide, **Screen** (automatic, or
@@ -154,12 +207,14 @@ the bottom. If its screen is switched off or unplugged, the panel hides and come
 back with it. **Show panel** borrows the main screen in the meantime. On a PC that
 has never had a bar screen, it starts as a strip on the main one.
 
+Linux and macOS have no tray icon: right-click the panel instead.
+
 ## Sounds
 
 Off until you tick them under **Sounds** in the menu. A rising chime means a
 session finished; a repeated high-low ding means one needs you. Both can be heard
 from the same menu. To use your own, put `finished.wav` or `needs-you.wav` in
-`%USERPROFILE%\.statusboard\sounds`. Only AI sessions make sounds, not programs
+`.statusboard/sounds` in your home folder. Only AI sessions make sounds, not programs
 or reported jobs.
 
 ## What it shows
@@ -170,8 +225,8 @@ or reported jobs.
 | Middle | Each open Claude Code session: what it is doing, for how long, or that it finished | `~/.claude/sessions` and the transcripts (read only) |
 | Right | AI work and heavy load, each labelled with what it is | process list, GPU performance counters |
 | Right | llama.cpp, llama-swap, Ollama, ComfyUI | their status pages on 127.0.0.1 |
-| Right | CPU, GPU, VRAM, RAM | Windows and NVML |
-| Right | GPU and CPU temperature | NVML; HWiNFO or MSI Afterburner |
+| Right | CPU, GPU, VRAM, RAM | the system and NVML |
+| Right | GPU and CPU temperature | the graphics driver; on Windows, a monitoring tool |
 
 When a list has more than four entries, turn the mouse wheel over it. It goes
 back to the top after 30 seconds, or when a session finishes or needs you.
@@ -181,14 +236,20 @@ and cloud sessions are not detected.
 
 ## CPU temperature
 
-Windows does not give it to ordinary programs, so one of these has to be
-running. Without it the CPU tile says "no temp".
+Linux and macOS report it themselves. **Windows does not give it to ordinary
+programs**, so one of these free tools has to be running. Without one, the CPU
+tile says **set up temp** and a click on it brings you here.
 
-- **HWiNFO:** open the sensor settings, go to the *HWiNFO Gadget* tab, tick
-  *Enable reporting to Gadget*, select *CPU Package* and tick *Report value in
-  Gadget*. Turn on its auto start.
-- **MSI Afterburner:** under *Settings > Monitoring*, tick *CPU temperature*.
-  Turn on its start with Windows.
+| Tool | What to do |
+|---|---|
+| [HWiNFO](https://www.hwinfo.com/download/) | In the sensor settings, open the *HWiNFO Gadget* tab, tick *Enable reporting to Gadget*, select *CPU Package* and tick *Report value in Gadget*. |
+| [MSI Afterburner](https://www.msi.com/Landing/afterburner/graphics-cards) | Under *Settings > Monitoring*, tick *CPU temperature*. |
+| [Core Temp](https://www.alcpu.com/CoreTemp/) | Just run it. |
+| [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases) | Turn on *Options > Remote Web Server > Run* and leave the port at 8085. If your firewall allows it, others on your network can read your sensors too. |
+
+Whichever you choose, turn on its start with Windows. HWiNFO and Afterburner
+have been tried; Core Temp and LibreHardwareMonitor support follows their
+published formats and has not been tried against the real programs.
 
 ## The workshop
 
@@ -210,10 +271,17 @@ is an unofficial project.
 
 ## Report your own jobs
 
-Any script can drop a JSON file in `%USERPROFILE%\.statusboard\jobs`:
+Any script can drop a JSON file in `.statusboard/jobs` in your home folder. In
+PowerShell:
 
 ```powershell
 '{"title":"Audiobook","detail":"chapter 3 of 20","progress":15}' | Set-Content -Encoding utf8 "$HOME\.statusboard\jobs\audiobook.json"
+```
+
+Or on Linux and macOS:
+
+```sh
+echo '{"title":"Audiobook","detail":"chapter 3 of 20","progress":15}' > ~/.statusboard/jobs/audiobook.json
 ```
 
 Add `"agent"` (`gpt`, `gemini`, `qwen`, `deepseek`, `mistral`, `grok`,
@@ -227,9 +295,9 @@ entries disappear after 10 minutes. Delete the file to remove one sooner.
 
 ## Settings
 
-`%USERPROFILE%\.statusboard\config.json`, read at start:
+`.statusboard/config.json` in your home folder, read at start:
 
-- `monitor`: `"auto"` or a monitor hardware id
+- `monitor`: `"auto"`, or the monitor picked in the menu
 - `hidden`: true keeps the panel out of sight; the tray icon stays
 - `topmost`, `chime`: true or false
 - `done_minutes`: how long a finished Claude turn stays marked
@@ -238,8 +306,9 @@ entries disappear after 10 minutes. Delete the file to remove one sooner.
 
 ## Other commands
 
-- `statusboard.exe --quit` closes the panel
-- `statusboard.exe --dump file.txt` writes one sample of the data as text
+- `statusboard --quit` closes the panel
+- `statusboard --dump file.txt` writes one sample of the data as text
+- `statusboard --render panel.png` (Linux and macOS) draws one frame to a picture
 
 ## Licence
 

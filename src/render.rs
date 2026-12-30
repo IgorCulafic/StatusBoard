@@ -1,34 +1,19 @@
-//! Draws the panel with Direct2D. Layout is in units of a 440-high screen.
+//! What the panel looks like, in units of a 440-high screen. Each system draws
+//! it through its own `Surface`.
 
 use crate::model::{Agent, Job, Kind, Session, Snapshot, State, Target, now_ms};
-use crate::workshop;
+use crate::{clock, workshop};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F};
-use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1CreateFactory,
-    ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
-};
-use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
-    IDWriteFactory, IDWriteTextFormat,
-};
-use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::core::{Result, w};
-use windows_numerics::Vector2;
 
 pub const DESIGN_HEIGHT: f32 = 440.0;
 
 /// Cards that fit on screen; anything past these is reached by scrolling.
 pub const SESSION_ROWS: usize = 4;
 pub const JOB_ROWS: usize = 4;
+
+/// Where the CPU tile leads while there is no temperature to show.
+const TEMP_HELP: &str = "https://github.com/IgorCulafic/StatusBoard#cpu-temperature";
 
 /// The two lists that scroll.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -70,53 +55,129 @@ pub fn scrolled(offset: usize, rows_down: i32, total: usize, rows: usize) -> usi
     (offset as i64 + rows_down as i64).clamp(0, max) as usize
 }
 
-const BG: u32 = 0x0A0D13;
-const CARD: u32 = 0x141A26;
-const LINE: u32 = 0x252D3D;
-const TEXT: u32 = 0xE8ECF4;
-const MUTED: u32 = 0x8590A6;
-const DIM: u32 = 0x4E586C;
+pub const BG: u32 = 0x0A0D13;
+pub const CARD: u32 = 0x141A26;
+pub const LINE: u32 = 0x252D3D;
+pub const TEXT: u32 = 0xE8ECF4;
+pub const MUTED: u32 = 0x8590A6;
+pub const DIM: u32 = 0x4E586C;
 const ORANGE: u32 = 0xE07B54;
-const AMBER: u32 = 0xF7BE45;
+pub const AMBER: u32 = 0xF7BE45;
 const GREEN: u32 = 0x4ADE80;
 const BLUE: u32 = 0x5EA8FF;
 const PURPLE: u32 = 0xA98BFA;
 const RED: u32 = 0xF87171;
 
-fn color(rgb: u32, alpha: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
-        r: ((rgb >> 16) & 0xFF) as f32 / 255.0,
-        g: ((rgb >> 8) & 0xFF) as f32 / 255.0,
-        b: (rgb & 0xFF) as f32 / 255.0,
-        a: alpha,
-    }
+#[derive(Clone, Copy)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
 }
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
-    D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect { x, y, w, h }
 }
 
 #[derive(Clone, Copy)]
-enum Align {
+pub enum Align {
     Left,
     Center,
     Right,
 }
 
-struct Fonts {
-    clock: IDWriteTextFormat,
-    headline: IDWriteTextFormat,
-    big: IDWriteTextFormat,
-    title: IDWriteTextFormat,
-    body: IDWriteTextFormat,
-    small: IDWriteTextFormat,
-    label: IDWriteTextFormat,
+#[derive(Clone, Copy)]
+pub enum Font {
+    Clock,
+    Headline,
+    Big,
+    Title,
+    Body,
+    Small,
+    Label,
 }
 
-pub struct Renderer {
-    d2d: ID2D1Factory,
-    target: Option<(ID2D1HwndRenderTarget, ID2D1SolidColorBrush)>,
-    fonts: Fonts,
+impl Font {
+    pub const ALL: [Font; 7] =
+        [Font::Clock, Font::Headline, Font::Big, Font::Title, Font::Body, Font::Small, Font::Label];
+
+    /// Size in design units, and weight as CSS numbers it.
+    pub fn style(self) -> (f32, u16) {
+        match self {
+            Font::Clock => (108.0, 300),
+            Font::Headline => (36.0, 700),
+            Font::Big => (28.0, 600),
+            Font::Title => (24.0, 600),
+            Font::Body => (19.0, 400),
+            Font::Small => (15.0, 400),
+            Font::Label => (14.0, 700),
+        }
+    }
+}
+
+/// The few things a system has to be able to draw. Colours are 0xRRGGBB.
+pub trait Surface {
+    fn fill(&self, r: Rect, radius: f32, rgb: u32, alpha: f32);
+    fn outline(&self, r: Rect, radius: f32, rgb: u32, alpha: f32, width: f32);
+    /// A rectangle with hard edges, for pixel art.
+    fn block(&self, r: Rect, rgb: u32, alpha: f32);
+    fn dot(&self, x: f32, y: f32, radius: f32, rgb: u32, alpha: f32);
+    fn ring(&self, x: f32, y: f32, radius: f32, rgb: u32, alpha: f32, width: f32);
+    fn line(&self, a: (f32, f32), b: (f32, f32), rgb: u32, alpha: f32, width: f32);
+    /// One line, centred top to bottom, cut short with "…" if it does not fit.
+    fn text(&self, s: &str, font: Font, r: Rect, rgb: u32, align: Align);
+}
+
+struct Canvas<'a> {
+    surface: &'a dyn Surface,
+    pointer: Option<(f32, f32)>,
+    hits: RefCell<Vec<Hit>>,
+}
+
+impl<'a> std::ops::Deref for Canvas<'a> {
+    type Target = dyn Surface + 'a;
+
+    fn deref(&self) -> &Self::Target {
+        self.surface
+    }
+}
+
+impl Canvas<'_> {
+    /// Make an area clickable, if it leads anywhere, and light it up while the
+    /// mouse is over it. Call this after drawing what is in it.
+    fn link(&self, (x, y, w, h): (f32, f32, f32, f32), radius: f32, target: &Target) {
+        if *target == Target::Nowhere {
+            return;
+        }
+        if self.pointer.is_some_and(|(px, py)| (x..x + w).contains(&px) && (y..y + h).contains(&py)) {
+            self.fill(rect(x, y, w, h), radius, TEXT, 0.07);
+            self.outline(rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0), radius, TEXT, 0.45, 2.0);
+        }
+        self.hits.borrow_mut().push(Hit { area: (x, y, w, h), target: target.clone() });
+    }
+
+    /// The pixel workers: hard edges, so every cell is crisp.
+    fn workshop(&self, crew: &[workshop::Worker], f: &Frame, area: (f32, f32, f32, f32)) {
+        let block = |x: f32, y: f32, w: f32, h: f32, rgb: u32, alpha: f32| {
+            self.surface.block(rect(x, y, w, h), rgb, alpha);
+        };
+        if let Some(((x, y, w, h), more)) = workshop::draw(&block, crew, f.born, f.time, area) {
+            self.text(&format!("+{more}"), Font::Title, rect(x, y, w, h), MUTED, Align::Center);
+        }
+        let places = workshop::places(crew.len(), area);
+        for (worker, place) in crew.iter().take(workshop::shown(crew.len())).zip(places) {
+            self.link(place, 8.0, &worker.target);
+        }
+    }
+}
+
+/// Draw the whole panel, `width` design units wide, and say what in it can be
+/// clicked. The surface is expected to be cleared to `BG` already.
+pub fn draw(surface: &dyn Surface, width: f32, frame: &Frame) -> Vec<Hit> {
+    let canvas = Canvas { surface, pointer: frame.pointer, hits: RefCell::new(Vec::new()) };
+    paint(&canvas, width, frame);
+    canvas.hits.into_inner()
 }
 
 /// Which state the whole panel is in, and what moment last changed it.
@@ -148,96 +209,6 @@ pub fn hit_at(hits: &[Hit], (px, py): (f32, f32)) -> Option<&Hit> {
         let (x, y, w, height) = h.area;
         (x..x + w).contains(&px) && (y..y + height).contains(&py)
     })
-}
-
-struct Canvas<'a> {
-    rt: &'a ID2D1HwndRenderTarget,
-    brush: &'a ID2D1SolidColorBrush,
-    fonts: &'a Fonts,
-    pointer: Option<(f32, f32)>,
-    hits: RefCell<Vec<Hit>>,
-}
-
-impl Canvas<'_> {
-    /// Make an area clickable, if it leads anywhere, and light it up while the
-    /// mouse is over it. Call this after drawing what is in it.
-    fn link(&self, (x, y, w, h): (f32, f32, f32, f32), radius: f32, target: &Target) {
-        if *target == Target::Nowhere {
-            return;
-        }
-        if self.pointer.is_some_and(|(px, py)| (x..x + w).contains(&px) && (y..y + h).contains(&py)) {
-            self.fill(rect(x, y, w, h), radius, TEXT, 0.07);
-            self.outline(rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0), radius, TEXT, 0.45, 2.0);
-        }
-        self.hits.borrow_mut().push(Hit { area: (x, y, w, h), target: target.clone() });
-    }
-
-    fn paint(&self, rgb: u32, alpha: f32) -> &ID2D1SolidColorBrush {
-        unsafe { self.brush.SetColor(&color(rgb, alpha)) };
-        self.brush
-    }
-
-    fn fill(&self, r: D2D_RECT_F, radius: f32, rgb: u32, alpha: f32) {
-        let rr = D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius };
-        unsafe { self.rt.FillRoundedRectangle(&rr, self.paint(rgb, alpha)) };
-    }
-
-    fn outline(&self, r: D2D_RECT_F, radius: f32, rgb: u32, alpha: f32, width: f32) {
-        let rr = D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius };
-        unsafe { self.rt.DrawRoundedRectangle(&rr, self.paint(rgb, alpha), width, None) };
-    }
-
-    /// The pixel workers: hard edges, so every cell is crisp.
-    fn workshop(&self, crew: &[workshop::Worker], f: &Frame, area: (f32, f32, f32, f32)) {
-        let block = |x: f32, y: f32, w: f32, h: f32, rgb: u32, alpha: f32| unsafe {
-            self.rt.FillRectangle(&rect(x, y, w, h), self.paint(rgb, alpha));
-        };
-        unsafe { self.rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED) };
-        let overflow = workshop::draw(&block, crew, f.born, f.time, area);
-        unsafe { self.rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
-        if let Some(((x, y, w, h), more)) = overflow {
-            self.text(&format!("+{more}"), &self.fonts.title, rect(x, y, w, h), MUTED, Align::Center);
-        }
-        let places = workshop::places(crew.len(), area);
-        for (worker, place) in crew.iter().take(workshop::shown(crew.len())).zip(places) {
-            self.link(place, 8.0, &worker.target);
-        }
-    }
-
-    fn dot(&self, x: f32, y: f32, radius: f32, rgb: u32, alpha: f32) {
-        let e = D2D1_ELLIPSE { point: Vector2 { X: x, Y: y }, radiusX: radius, radiusY: radius };
-        unsafe { self.rt.FillEllipse(&e, self.paint(rgb, alpha)) };
-    }
-
-    fn ring(&self, x: f32, y: f32, radius: f32, rgb: u32, alpha: f32, width: f32) {
-        let e = D2D1_ELLIPSE { point: Vector2 { X: x, Y: y }, radiusX: radius, radiusY: radius };
-        unsafe { self.rt.DrawEllipse(&e, self.paint(rgb, alpha), width, None) };
-    }
-
-    fn line(&self, a: (f32, f32), b: (f32, f32), rgb: u32, alpha: f32, width: f32) {
-        let (p0, p1) = (Vector2 { X: a.0, Y: a.1 }, Vector2 { X: b.0, Y: b.1 });
-        unsafe { self.rt.DrawLine(p0, p1, self.paint(rgb, alpha), width, None) };
-    }
-
-    fn text(&self, s: &str, font: &IDWriteTextFormat, r: D2D_RECT_F, rgb: u32, align: Align) {
-        let wide: Vec<u16> = s.encode_utf16().collect();
-        let align: DWRITE_TEXT_ALIGNMENT = match align {
-            Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
-            Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-            Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
-        };
-        unsafe {
-            let _ = font.SetTextAlignment(align);
-            self.rt.DrawText(
-                &wide,
-                font,
-                &r,
-                self.paint(rgb, 1.0),
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
-        }
-    }
 }
 
 fn state_color(s: State) -> u32 {
@@ -277,88 +248,6 @@ fn ago(ms: u64) -> String {
         60..3600 => format!("{}m ago", s / 60),
         3600..86400 => format!("{}h ago", s / 3600),
         _ => format!("{}d ago", s / 86400),
-    }
-}
-
-impl Renderer {
-    pub fn new() -> Result<Renderer> {
-        unsafe {
-            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let font = |size: f32, weight: DWRITE_FONT_WEIGHT| -> Result<IDWriteTextFormat> {
-                let f = dw.CreateTextFormat(
-                    w!("Segoe UI"),
-                    None,
-                    weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size,
-                    w!("en-us"),
-                )?;
-                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                let trimming =
-                    DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
-                let ellipsis = dw.CreateEllipsisTrimmingSign(&f)?;
-                f.SetTrimming(&trimming, &ellipsis)?;
-                Ok(f)
-            };
-            let fonts = Fonts {
-                clock: font(108.0, DWRITE_FONT_WEIGHT_LIGHT)?,
-                headline: font(36.0, DWRITE_FONT_WEIGHT_BOLD)?,
-                big: font(28.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
-                title: font(24.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
-                body: font(19.0, DWRITE_FONT_WEIGHT_NORMAL)?,
-                small: font(15.0, DWRITE_FONT_WEIGHT_NORMAL)?,
-                label: font(14.0, DWRITE_FONT_WEIGHT_BOLD)?,
-            };
-            Ok(Renderer { d2d, target: None, fonts })
-        }
-    }
-
-    /// Forget the render target, e.g. after the window changed size or screen.
-    pub fn reset(&mut self) {
-        self.target = None;
-    }
-
-    fn create_target(&mut self, hwnd: HWND, width: u32, height: u32) -> Result<()> {
-        let dpi = 96.0 * height as f32 / DESIGN_HEIGHT;
-        let props = D2D1_RENDER_TARGET_PROPERTIES { dpiX: dpi, dpiY: dpi, ..Default::default() };
-        let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-            hwnd,
-            pixelSize: D2D_SIZE_U { width, height },
-            ..Default::default()
-        };
-        unsafe {
-            let rt = self.d2d.CreateHwndRenderTarget(&props, &hprops)?;
-            let brush = rt.CreateSolidColorBrush(&color(TEXT, 1.0), None)?;
-            self.target = Some((rt, brush));
-        }
-        Ok(())
-    }
-
-    /// Paint a frame and say what in it can be clicked.
-    pub fn draw(&mut self, hwnd: HWND, width: u32, height: u32, frame: &Frame) -> Vec<Hit> {
-        if width == 0 || height == 0 {
-            return Vec::new();
-        }
-        if self.target.is_none() && self.create_target(hwnd, width, height).is_err() {
-            return Vec::new();
-        }
-        let Some((rt, brush)) = &self.target else { return Vec::new() };
-        let canvas = Canvas { rt, brush, fonts: &self.fonts, pointer: frame.pointer, hits: RefCell::new(Vec::new()) };
-        let design_width = width as f32 * DESIGN_HEIGHT / height as f32;
-        let failed = unsafe {
-            rt.BeginDraw();
-            rt.Clear(Some(&color(BG, 1.0)));
-            paint(&canvas, design_width, frame);
-            rt.EndDraw(None, None).is_err()
-        };
-        let hits = canvas.hits.into_inner();
-        if failed {
-            self.target = None;
-        }
-        hits
     }
 }
 
@@ -449,23 +338,13 @@ pub fn headline(s: &Snapshot) -> (State, &'static str, String) {
 }
 
 fn paint_overview(c: &Canvas, width: f32, f: &Frame) {
-    let t = unsafe { GetLocalTime() };
-    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    const MONTHS: [&str; 12] =
-        ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    let clock = format!("{:02}:{:02}", t.wHour, t.wMinute);
-    let date = format!(
-        "{}, {} {}",
-        DAYS[(t.wDayOfWeek as usize).min(6)],
-        t.wDay,
-        MONTHS[(t.wMonth.saturating_sub(1) as usize).min(11)]
-    );
-    c.text(&clock, &c.fonts.clock, rect(0.0, 6.0, width, 130.0), TEXT, Align::Center);
-    c.text(&date, &c.fonts.body, rect(0.0, 132.0, width, 28.0), MUTED, Align::Center);
+    let (clock, date) = clock::now();
+    c.text(&clock, Font::Clock, rect(0.0, 6.0, width, 130.0), TEXT, Align::Center);
+    c.text(&date, Font::Body, rect(0.0, 132.0, width, 28.0), MUTED, Align::Center);
 
     let s = f.snapshot;
     if s.demo {
-        c.text("DEMO", &c.fonts.label, rect(12.0, 10.0, 80.0, 20.0), AMBER, Align::Left);
+        c.text("DEMO", Font::Label, rect(12.0, 10.0, 80.0, 20.0), AMBER, Align::Left);
     }
     let (state, word, sub) = headline(s);
 
@@ -476,8 +355,8 @@ fn paint_overview(c: &Canvas, width: f32, f: &Frame) {
     let crew = workshop::crew(s);
     if crew.iter().any(|w| !w.waiting) {
         c.workshop(&crew, f, (4.0, 164.0, width - 8.0, 212.0));
-        c.text(word, &c.fonts.headline, rect(0.0, 374.0, width, 42.0), word_color, Align::Center);
-        c.text(&sub, &c.fonts.body, rect(0.0, 412.0, width, 26.0), MUTED, Align::Center);
+        c.text(word, Font::Headline, rect(0.0, 374.0, width, 42.0), word_color, Align::Center);
+        c.text(&sub, Font::Body, rect(0.0, 412.0, width, 26.0), MUTED, Align::Center);
         c.link((8.0, 376.0, width - 16.0, 62.0), 10.0, &headline_target(s, state));
         return;
     }
@@ -510,8 +389,8 @@ fn paint_overview(c: &Canvas, width: f32, f: &Frame) {
             c.dot(cx, cy, 8.0, rgb, 0.8);
         }
     }
-    c.text(word, &c.fonts.headline, rect(0.0, 340.0, width, 46.0), word_color, Align::Center);
-    c.text(&sub, &c.fonts.body, rect(0.0, 388.0, width, 28.0), MUTED, Align::Center);
+    c.text(word, Font::Headline, rect(0.0, 340.0, width, 46.0), word_color, Align::Center);
+    c.text(&sub, Font::Body, rect(0.0, 388.0, width, 28.0), MUTED, Align::Center);
     c.link((8.0, 190.0, width - 16.0, 232.0), 14.0, &headline_target(s, state));
 }
 
@@ -520,11 +399,11 @@ fn paint_sessions(c: &Canvas, x: f32, width: f32, f: &Frame) {
     let first = scrolled(f.session_scroll, 0, sessions.len(), SESSION_ROWS);
     let others = sessions.iter().any(|s| s.agent != Agent::Claude);
     let heading = if others { "AI SESSIONS" } else { "CLAUDE CODE" };
-    c.text(heading, &c.fonts.label, rect(x, 14.0, 200.0, 24.0), MUTED, Align::Left);
+    c.text(heading, Font::Label, rect(x, 14.0, 200.0, 24.0), MUTED, Align::Left);
     paint_position(c, x, width, first, SESSION_ROWS, sessions.len());
     scrollbar(c, x + width + 3.0, 44.0, 381.0, first, SESSION_ROWS, sessions.len());
     if sessions.is_empty() {
-        c.text("No sessions open", &c.fonts.title, rect(x, 48.0, width, 90.0), DIM, Align::Center);
+        c.text("No sessions open", Font::Title, rect(x, 48.0, width, 90.0), DIM, Align::Center);
     }
     for (i, s) in sessions.iter().skip(first).take(SESSION_ROWS).enumerate() {
         paint_session(c, x, 44.0 + i as f32 * 97.0, width, s, f.time);
@@ -535,7 +414,7 @@ fn paint_sessions(c: &Canvas, x: f32, width: f32, f: &Frame) {
 fn paint_position(c: &Canvas, x: f32, width: f32, first: usize, rows: usize, total: usize) {
     if total > rows {
         let shown = format!("{}–{} of {total} · scroll for more", first + 1, first + rows);
-        c.text(&shown, &c.fonts.small, rect(x, 14.0, width, 24.0), MUTED, Align::Right);
+        c.text(&shown, Font::Small, rect(x, 14.0, width, 24.0), MUTED, Align::Right);
     }
 }
 
@@ -567,9 +446,9 @@ fn paint_session(c: &Canvas, x: f32, y: f32, width: f32, s: &Session, time: f32)
     let tx = x + 58.0;
     let right_w = 170.0;
     let text_w = (width - 58.0 - right_w - 16.0).max(80.0);
-    c.text(&s.title, &c.fonts.title, rect(tx, y + 10.0, text_w, 34.0), if quiet { MUTED } else { TEXT }, Align::Left);
+    c.text(&s.title, Font::Title, rect(tx, y + 10.0, text_w, 34.0), if quiet { MUTED } else { TEXT }, Align::Left);
     let second = if s.activity.is_empty() || s.state == State::Idle { s.folder.clone() } else { s.activity.clone() };
-    c.text(&second, &c.fonts.body, rect(tx, y + 48.0, text_w, 30.0), if quiet { DIM } else { MUTED }, Align::Left);
+    c.text(&second, Font::Body, rect(tx, y + 48.0, text_w, 30.0), if quiet { DIM } else { MUTED }, Align::Left);
 
     let rx = x + width - right_w - 18.0;
     let age = now_ms().saturating_sub(s.since_ms);
@@ -582,8 +461,8 @@ fn paint_session(c: &Canvas, x: f32, y: f32, width: f32, s: &Session, time: f32)
         State::Idle => ("IDLE".to_string(), ago(age)),
     };
     let top = if s.agent == Agent::Claude { top } else { format!("{} · {top}", s.agent.name().to_uppercase()) };
-    c.text(&top, &c.fonts.label, rect(rx - 60.0, y + 14.0, right_w + 60.0, 22.0), rgb, Align::Right);
-    let font = if quiet { &c.fonts.body } else { &c.fonts.big };
+    c.text(&top, Font::Label, rect(rx - 60.0, y + 14.0, right_w + 60.0, 22.0), rgb, Align::Right);
+    let font = if quiet { Font::Body } else { Font::Big };
     c.text(&bottom, font, rect(rx, y + 42.0, right_w, 38.0), if quiet { DIM } else { TEXT }, Align::Right);
     c.link((x, y, width, 90.0), 12.0, &s.target);
 }
@@ -591,11 +470,11 @@ fn paint_session(c: &Canvas, x: f32, y: f32, width: f32, s: &Session, time: f32)
 fn paint_pc(c: &Canvas, x: f32, width: f32, f: &Frame) {
     let s = f.snapshot;
     let first = scrolled(f.job_scroll, 0, s.jobs.len(), JOB_ROWS);
-    c.text("THIS PC", &c.fonts.label, rect(x, 14.0, 200.0, 24.0), MUTED, Align::Left);
+    c.text("THIS PC", Font::Label, rect(x, 14.0, 200.0, 24.0), MUTED, Align::Left);
     paint_position(c, x, width, first, JOB_ROWS, s.jobs.len());
     scrollbar(c, x + width + 4.0, 44.0, 234.0, first, JOB_ROWS, s.jobs.len());
     if s.jobs.is_empty() {
-        c.text("Nothing heavy running", &c.fonts.title, rect(x, 44.0, width, 110.0), DIM, Align::Center);
+        c.text("Nothing heavy running", Font::Title, rect(x, 44.0, width, 110.0), DIM, Align::Center);
     }
     for (i, j) in s.jobs.iter().skip(first).take(JOB_ROWS).enumerate() {
         paint_job(c, x, 44.0 + i as f32 * 60.0, width, j, f.time);
@@ -612,7 +491,7 @@ fn paint_pc(c: &Canvas, x: f32, width: f32, f: &Frame) {
             let p = if svc.busy { 0.6 + 0.4 * (f.time * 4.0).sin() } else { 1.0 };
             c.dot(cx + 15.0, 301.0, 5.0, rgb, p);
             let label = format!("{}: {}", svc.name, svc.detail);
-            c.text(&label, &c.fonts.small, rect(cx + 27.0, 287.0, chip - 34.0, 28.0), if svc.busy { TEXT } else { MUTED }, Align::Left);
+            c.text(&label, Font::Small, rect(cx + 27.0, 287.0, chip - 34.0, 28.0), if svc.busy { TEXT } else { MUTED }, Align::Left);
             c.link((cx, 287.0, chip, 28.0), 14.0, &svc.target);
         }
     }
@@ -628,8 +507,8 @@ fn paint_job(c: &Canvas, x: f32, y: f32, width: f32, j: &Job, time: f32) {
 
     let right_w = 150.0;
     let text_w = (width - 40.0 - right_w - 14.0).max(60.0);
-    c.text(&j.title, &c.fonts.body, rect(x + 38.0, y + 3.0, text_w, 26.0), TEXT, Align::Left);
-    c.text(&j.detail, &c.fonts.small, rect(x + 38.0, y + 28.0, text_w, 22.0), MUTED, Align::Left);
+    c.text(&j.title, Font::Body, rect(x + 38.0, y + 3.0, text_w, 26.0), TEXT, Align::Left);
+    c.text(&j.detail, Font::Small, rect(x + 38.0, y + 28.0, text_w, 22.0), MUTED, Align::Left);
 
     let rx = x + width - right_w - 14.0;
     let age = now_ms().saturating_sub(j.since_ms);
@@ -642,13 +521,13 @@ fn paint_job(c: &Canvas, x: f32, y: f32, width: f32, j: &Job, time: f32) {
             None => duration(age),
         },
     };
-    c.text(&top, &c.fonts.body, rect(rx, y + 3.0, right_w, 26.0), if j.state == State::Working { TEXT } else { rgb }, Align::Right);
+    c.text(&top, Font::Body, rect(rx, y + 3.0, right_w, 26.0), if j.state == State::Working { TEXT } else { rgb }, Align::Right);
     let load = match (j.cpu, j.gpu) {
         (Some(cpu), Some(gpu)) if gpu >= 1.0 => format!("CPU {cpu:.0}%  GPU {gpu:.0}%"),
         (Some(cpu), _) => format!("CPU {cpu:.0}%"),
         _ => String::new(),
     };
-    c.text(&load, &c.fonts.small, rect(rx, y + 28.0, right_w, 22.0), MUTED, Align::Right);
+    c.text(&load, Font::Small, rect(rx, y + 28.0, right_w, 22.0), MUTED, Align::Right);
 
     if let (Some(p), State::Working) = (j.progress, j.state) {
         c.fill(rect(x + 38.0, y + 49.0, width - 52.0, 3.0), 1.5, LINE, 1.0);
@@ -673,16 +552,21 @@ fn paint_meters(c: &Canvas, x: f32, width: f32, f: &Frame) {
         let cx = x + i as f32 * (cell + 8.0);
         let (y, h) = (324.0, 102.0);
         c.fill(rect(cx, y, cell, h), 10.0, CARD, 1.0);
-        c.text(label, &c.fonts.label, rect(cx + 10.0, y + 6.0, cell - 16.0, 20.0), MUTED, Align::Left);
-        c.text(value, &c.fonts.big, rect(cx + 10.0, y + 26.0, cell - 16.0, 34.0), TEXT, Align::Left);
+        c.text(label, Font::Label, rect(cx + 10.0, y + 6.0, cell - 16.0, 20.0), MUTED, Align::Left);
+        c.text(value, Font::Big, rect(cx + 10.0, y + 26.0, cell - 16.0, 34.0), TEXT, Align::Left);
         match temps.get(i) {
             Some(Some(t)) => {
                 let heat = if *t >= 85.0 { RED } else if *t >= 70.0 { AMBER } else { TEXT };
                 let t = format!("{t:.0}°");
-                c.text(&t, &c.fonts.big, rect(cx + 10.0, y + 26.0, cell - 20.0, 34.0), heat, Align::Right);
+                c.text(&t, Font::Big, rect(cx + 10.0, y + 26.0, cell - 20.0, 34.0), heat, Align::Right);
+            }
+            // On Windows a missing CPU temperature can be fixed, so it leads to how.
+            Some(None) if i == 0 && cfg!(windows) => {
+                c.text("set up temp", Font::Small, rect(cx + 10.0, y + 6.0, cell - 20.0, 20.0), MUTED, Align::Right);
+                c.link((cx, y, cell, h), 10.0, &Target::Open(TEMP_HELP.into()));
             }
             Some(None) => {
-                c.text("no temp", &c.fonts.small, rect(cx + 10.0, y + 6.0, cell - 20.0, 20.0), DIM, Align::Right);
+                c.text("no temp", Font::Small, rect(cx + 10.0, y + 6.0, cell - 20.0, 20.0), DIM, Align::Right);
             }
             None => {}
         }

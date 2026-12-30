@@ -125,7 +125,7 @@ impl Collector {
             services: self.services.clone(),
             meters: crate::model::Meters {
                 cpu,
-                cpu_temp: temps::cpu(self.procs.is_running("hwinfo")),
+                cpu_temp: temps::cpu(&|name| self.procs.is_running(name)),
                 ram_used,
                 gpu: totals.load,
                 vram_used: totals.vram_used,

@@ -1,16 +1,18 @@
 [package]
 name = "statusboard"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Always-on status panel for a small secondary screen"
+license = "MIT"
 
 [dependencies]
 serde_json = "1"
 sysinfo = "0.37"
-nvml-wrapper = "0.11"
+
+[target.'cfg(windows)'.dependencies]
 windows-numerics = "0.3"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.62.2"
 features = [
     "Win32_Devices_Display",
@@ -35,6 +37,25 @@ features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]
+
+# NVIDIA's library exists for Windows and Linux.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+nvml-wrapper = "0.11"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The window that draws for itself: Linux and macOS, and Windows with
+# `--cfg portable`, which the Windows build does not use.
+[target.'cfg(any(not(windows), portable))'.dependencies]
+fontdb = "0.23"
+fontdue = "0.9"
+softbuffer = "0.4"
+tiny-skia = "0.11"
+winit = "0.30"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(portable)"] }
 
 [profile.release]
 lto = true

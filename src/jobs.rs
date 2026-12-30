@@ -73,9 +73,22 @@ pub fn read() -> Vec<Job> {
 /// Web pages and folders only: a click must never run something a file named.
 fn open_target(what: &str) -> Target {
     let web = what.starts_with("http://") || what.starts_with("https://");
-    // A drive letter, so that nothing reaches out over the network.
-    let folder = what.get(1..3) == Some(":\\") && std::path::Path::new(what).is_dir();
-    if web || folder { Target::Open(what.to_string()) } else { Target::Nowhere }
+    if web || plain_folder(what) { Target::Open(what.to_string()) } else { Target::Nowhere }
+}
+
+/// A drive letter, so that nothing reaches out over the network.
+#[cfg(windows)]
+fn plain_folder(what: &str) -> bool {
+    what.get(1..3) == Some(":\\") && std::path::Path::new(what).is_dir()
+}
+
+/// A full path to a folder that is only a folder. On a Mac an app, and several
+/// other things that run, are folders too, and all of them have a dot in the name.
+#[cfg(unix)]
+fn plain_folder(what: &str) -> bool {
+    let Ok(real) = std::fs::canonicalize(what) else { return false };
+    let dotted = real.file_name().is_some_and(|n| n.to_string_lossy().contains('.'));
+    what.starts_with('/') && real.is_dir() && !(cfg!(target_os = "macos") && dotted)
 }
 
 #[cfg(test)]
@@ -85,9 +98,14 @@ mod tests {
     #[test]
     fn a_reported_job_cannot_name_a_program_to_run() {
         assert!(matches!(open_target("https://example.com/build/7"), Target::Open(_)));
-        assert!(matches!(open_target("C:\\Windows"), Target::Open(_)));
-        for bad in ["", "C:\\Windows\\notepad.exe", "notepad", "file:///C:/x.bat", r"\\server\share"] {
+        let (folder, program) =
+            if cfg!(windows) { ("C:\\Windows", "C:\\Windows\\notepad.exe") } else { ("/usr", "/bin/sh") };
+        assert!(matches!(open_target(folder), Target::Open(_)));
+        for bad in ["", program, "notepad", "file:///C:/x.bat", r"\\server\share", "/bin/sh", "relative/folder"] {
             assert_eq!(open_target(bad), Target::Nowhere, "{bad}");
+        }
+        if cfg!(target_os = "macos") {
+            assert_eq!(open_target("/System/Applications/Calculator.app"), Target::Nowhere);
         }
     }
 }

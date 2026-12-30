@@ -75,12 +75,13 @@ fn join(model: &str, what: &str) -> String {
 }
 
 /// Minimal HTTP GET against localhost, returning parsed JSON.
-fn get(port: u16, path: &str) -> Option<Value> {
+pub fn get(port: u16, path: &str) -> Option<Value> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(200)).ok()?;
     stream.set_read_timeout(Some(Duration::from_millis(400))).ok()?;
     stream.set_write_timeout(Some(Duration::from_millis(400))).ok()?;
-    write!(stream, "GET {path} HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n").ok()?;
+    // Some servers only answer to the address they were set to listen on.
+    write!(stream, "GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").ok()?;
 
     let deadline = Instant::now() + Duration::from_secs(1);
     let mut reply = Vec::new();

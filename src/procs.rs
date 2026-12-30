@@ -130,7 +130,9 @@ impl Procs {
     }
 
     pub fn refresh(&mut self) {
+        // Linux would otherwise list every thread as a process of its own.
         let what = ProcessRefreshKind::nothing()
+            .without_tasks()
             .with_cpu()
             .with_cmd(UpdateKind::OnlyIfNotSet)
             .with_cwd(UpdateKind::OnlyIfNotSet)
@@ -173,12 +175,14 @@ impl Procs {
     }
 
     /// A process and those that started it, nearest first, stopping short of
-    /// Windows itself.
+    /// the system itself.
     pub fn chain(&self, pid: u32) -> Vec<u32> {
+        const SYSTEM: [&str; 8] =
+            ["explorer", "services", "svchost", "wininit", "winlogon", "launchd", "systemd", "init"];
         let mut out = Vec::new();
         let mut next = self.sys.process(Pid::from_u32(pid));
         while let Some(p) = next {
-            if out.len() == 12 || matches!(base_name(p).as_str(), "explorer" | "services" | "svchost" | "wininit" | "winlogon") {
+            if out.len() == 12 || SYSTEM.contains(&base_name(p).as_str()) {
                 break;
             }
             out.push(p.pid().as_u32());
@@ -400,9 +404,18 @@ const IGNORED: &[&str] = &[
     "msedgewebview2", "firefox", "brave", "opera", "discord", "spotify", "steam", "steamwebhelper",
     "epicgameslauncher", "teams", "ms-teams", "whatsapp", "nvcontainer", "nvidia app", "armourycrate",
     "lghub", "lghub_agent", "streamdeck", "wallpaper32", "wallpaper64", "hwinfo64", "msiafterburner",
+    "core temp", "librehardwaremonitor",
+    // The same for macOS and Linux.
+    "kernel_task", "launchd", "windowserver", "finder", "dock", "mds", "mds_stores", "mdworker_shared",
+    "google chrome", "google chrome helper", "safari", "com.apple.webkit.webcontent", "systemd", "xorg",
+    "xwayland", "gnome-shell", "kwin_x11", "kwin_wayland", "plasmashell", "pipewire", "pulseaudio", "firefox-bin",
 ];
 fn base_name(p: &Process) -> String {
     let n = p.name().to_string_lossy().to_lowercase();
+    // Outside Windows, Claude Code can go by its version number.
+    if cfg!(unix) && p.exe().is_some_and(|e| e.to_string_lossy().contains("/claude/versions/")) {
+        return "claude".into();
+    }
     n.strip_suffix(".exe").map(str::to_string).unwrap_or(n)
 }
 

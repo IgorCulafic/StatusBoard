@@ -1,4 +1,4 @@
-//! Settings in `%USERPROFILE%\.statusboard\config.json`.
+//! Settings in `.statusboard/config.json` in the home folder.
 
 use serde_json::{Value, json};
 use std::fs;
@@ -42,7 +42,8 @@ impl Default for Config {
 }
 
 pub fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_else(|| ".".into()))
+    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    PathBuf::from(std::env::var_os(variable).unwrap_or_else(|| ".".into()))
 }
 
 pub fn data_dir() -> PathBuf {
