@@ -143,7 +143,19 @@ fn place(window: &Window, cfg: &Config) {
         None => {
             unfill(window);
             window.set_decorations(true);
-            let _ = window.request_inner_size(LogicalSize::new(1280.0, 293.0));
+            // Up to 1280 wide, but no wider than the screen it is on.
+            let screen = window.current_monitor().or_else(|| monitors.first().cloned());
+            let room = screen.as_ref().map_or(1280.0, |m| m.size().width as f64 / m.scale_factor() - 16.0);
+            let width = room.min(1280.0);
+            let _ = window.request_inner_size(LogicalSize::new(width, width * 440.0 / 1920.0));
+            // The system may have opened it part way off the side.
+            if let (Some(m), Ok(at)) = (screen, window.outer_position()) {
+                let wide = (width * m.scale_factor()) as i32;
+                let (left, right) = (m.position().x, m.position().x + m.size().width as i32);
+                if at.x < left || at.x + wide > right {
+                    window.set_outer_position(PhysicalPosition::new(left + (right - left - wide) / 2, at.y));
+                }
+            }
         }
     }
 }
