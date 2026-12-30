@@ -3,6 +3,29 @@
 A native Windows (Rust, Direct2D) panel for a small long screen. It shows what
 Claude Code, other AI tools and this PC are working on.
 
+![The panel on its screen with every character at work](docs/photos/photo-7.jpg)
+
+**[Watch the video](docs/video/demo.mp4)** (16 seconds, no sound)
+
+![A short loop from the video](docs/video/demo.webp)
+
+## Screenshots
+
+Taken in demo mode, so the tasks are made up.
+
+Everyone at work:
+![Demo mode with the full crew](docs/screenshots/full-crew.png)
+
+A session needs you:
+![A session waiting for an answer](docs/screenshots/needs-you.png)
+
+A session has just finished:
+![The green flash when a session finishes](docs/screenshots/session-finished.png)
+
+More photos: [on the desk](docs/photos/photo-3.jpg),
+[a finished session](docs/photos/photo-4.jpg),
+[up close](docs/photos/photo-1.jpg).
+
 ## Build and run
 
 Needs Windows 10 or 11 and [Rust](https://rustup.rs) 1.88 or newer. From the
