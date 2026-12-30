@@ -377,6 +377,71 @@ mod tests {
         assert_eq!(seen.len(), CHORES.len());
     }
 
+    /// Writes the frames of the README's animations as raw RGB files for
+    /// `tools/showcase.ps1`, which turns them into GIFs.
+    #[test]
+    #[ignore]
+    fn showcase() {
+        use Chore::*;
+        const FPS: f32 = 20.0;
+        const BACK: [u8; 3] = [0x0A, 0x0D, 0x13];
+        let dir = std::path::PathBuf::from(std::env::var("SHOWCASE").expect("set SHOWCASE to a folder"));
+        type Scene = (Agent, bool, Option<Chore>);
+        let film = |name: &str, cols: usize, cell: usize, seconds: f32, arriving: bool, scenes: &[Scene]| {
+            let (sw, sh) = (30 * cell, 20 * cell);
+            let (width, height) = (cols * sw, scenes.len().div_ceil(cols) * sh);
+            let mut out = Vec::new();
+            for frame in 0..(seconds * FPS).round() as usize {
+                let time = frame as f32 / FPS;
+                let pixels = std::cell::RefCell::new(vec![BACK; width * height]);
+                let put = |x: f32, y: f32, w: f32, h: f32, rgb: u32, a: f32| {
+                    let mut buf = pixels.borrow_mut();
+                    for py in (y.max(0.0) as usize)..((y + h).max(0.0) as usize).min(height) {
+                        for px in (x.max(0.0) as usize)..((x + w).max(0.0) as usize).min(width) {
+                            let old = buf[py * width + px];
+                            let new = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
+                            buf[py * width + px] = std::array::from_fn(|i| (old[i] as f32 * (1.0 - a) + new[i] as f32 * a) as u8);
+                        }
+                    }
+                };
+                for (i, &(agent, helper, chore)) in scenes.iter().enumerate() {
+                    let row = i / cols;
+                    // A short last row sits in the middle.
+                    let left = (width - (scenes.len() - row * cols).min(cols) * sw) / 2;
+                    let at = ((left + i % cols * sw) as f32, (row * sh) as f32, cell as f32);
+                    let age = if arriving { time } else { 9.0 };
+                    scene(&put, at, agent, helper, chore, hash(name) + i as u64, time + i as f32 * 0.37, age);
+                }
+                out.extend(pixels.borrow().iter().flatten());
+            }
+            std::fs::write(dir.join(format!("{name}_{width}x{height}.rgb")), out).unwrap();
+        };
+
+        let cast: [(&str, Agent, bool, Chore, f32); 11] = [
+            ("claude", Agent::Claude, false, Type, 6.0),
+            ("subagent", Agent::Claude, true, Hammer, 5.6),
+            ("gpt", Agent::Gpt, false, Paint, 8.0),
+            ("gemini", Agent::Gemini, false, Telescope, 6.0),
+            ("llama", Agent::Llama, false, Gardening, 9.0),
+            ("deepseek", Agent::DeepSeek, false, Fishing, 6.0),
+            ("mistral", Agent::Mistral, false, Guitar, 6.0),
+            ("qwen", Agent::Qwen, false, Coffee, 6.0),
+            ("grok", Agent::Grok, false, Rocket, 7.0),
+            ("copilot", Agent::Copilot, false, Solder, 6.0),
+            ("other", Agent::Other, false, Weld, 6.0),
+        ];
+        for (name, agent, helper, chore, seconds) in cast {
+            film(name, 1, 5, seconds, false, &[(agent, helper, Some(chore))]);
+        }
+        film("needs-you", 1, 5, 4.0, false, &[(Agent::Claude, false, None)]);
+        film("arriving", 1, 5, 3.0, true, &[(Agent::Claude, false, Some(Sweeping))]);
+        let mut everyone: Vec<Scene> = cast.iter().map(|&(_, a, h, c, _)| (a, h, Some(c))).collect();
+        everyone.push((Agent::Claude, false, None));
+        film("banner", 6, 5, 8.0, false, &everyone);
+        let chores: Vec<Scene> = CHORES.iter().map(|&c| (Agent::Claude, false, Some(c))).collect();
+        film("chores", 6, 4, 10.0, false, &chores);
+    }
+
     /// Writes pictures of the whole cast and every chore, to look them over:
     /// `GALLERY=<folder> cargo test --release gallery -- --ignored`
     #[test]

@@ -1,17 +1,64 @@
 # StatusBoard
 
+<p align="center">
+  <img src="docs/sprites/banner.gif" width="900" alt="A dozen little pixel characters, each busy with something">
+</p>
+
 A native Windows (Rust, Direct2D) panel for a small long screen. It shows what
 Claude Code, other AI tools and this PC are working on.
 
+**[Download StatusBoard for Windows](https://github.com/IgorCulafic/StatusBoard/releases/latest)**:
+one `.exe`, nothing else to install. [How to use it](#download-and-run).
+
 ![The panel on its screen with every character at work](docs/photos/photo-7.jpg)
 
-**[Watch the video](docs/video/demo.mp4)** (16 seconds, no sound)
+![The panel in action](docs/video/demo.webp)
 
-![A short loop from the video](docs/video/demo.webp)
+## Who's who
+
+Every task gets its own little worker, and the character tells you which AI is on it.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/sprites/claude.gif" width="150" alt="Blocky orange character typing"><br><b>Claude</b><br>Claude Code sessions</td>
+    <td align="center"><img src="docs/sprites/gpt.gif" width="150" alt="Green robot painting"><br><b>GPT</b><br>Codex and GPT models</td>
+    <td align="center"><img src="docs/sprites/gemini.gif" width="150" alt="Blue-violet sparkle stargazing"><br><b>Gemini</b><br>Gemini CLI, Gemma</td>
+    <td align="center"><img src="docs/sprites/deepseek.gif" width="150" alt="Whale fishing"><br><b>DeepSeek</b><br>DeepSeek models</td>
+    <td align="center"><img src="docs/sprites/mistral.gif" width="150" alt="Sunset-coloured cat playing guitar"><br><b>Mistral</b><br>Mistral, Mixtral, Codestral</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/sprites/qwen.gif" width="150" alt="Capybara making coffee"><br><b>Qwen</b><br>Qwen models</td>
+    <td align="center"><img src="docs/sprites/grok.gif" width="150" alt="Astronaut launching a rocket"><br><b>Grok</b><br>Anything called Grok</td>
+    <td align="center"><img src="docs/sprites/copilot.gif" width="150" alt="Goggled head soldering"><br><b>Copilot</b><br>Anything called Copilot</td>
+    <td align="center"><img src="docs/sprites/llama.gif" width="150" alt="Llama watering a plant"><br><b>Llama</b><br>Any other local model</td>
+    <td align="center"><img src="docs/sprites/other.gif" width="150" alt="Blue robot welding"><br><b>Robot</b><br>Builds, renders, downloads and the like</td>
+  </tr>
+</table>
+
+### What they are telling you
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/sprites/needs-you.gif" width="150" alt="Character holding up a question mark"><br><b>Needs you</b><br>A session is waiting for your answer</td>
+    <td align="center"><img src="docs/sprites/arriving.gif" width="150" alt="Character dropping in with a puff of dust"><br><b>New task</b><br>Something has just started</td>
+    <td align="center"><img src="docs/sprites/subagent.gif" width="150" alt="Paler character hammering"><br><b>Helper</b><br>A paler Claude is a subagent</td>
+  </tr>
+</table>
+
+### What they get up to
+
+What a worker is doing is just for fun: there are 22 pastimes, and each moves on
+to another every 14 seconds.
+
+<p align="center">
+  <img src="docs/sprites/chores.gif" width="720" alt="All 22 pastimes">
+</p>
+
+Hammering, sawing, soldering, welding, typing, painting, laundry, television,
+rockets, paperwork, cooking, gardening, weights, sweeping, reading, coffee,
+chemistry, fishing, digging, guitar, stargazing and juggling.
 
 ## Screenshots
-
-Taken in demo mode, so the tasks are made up.
 
 Everyone at work:
 ![Demo mode with the full crew](docs/screenshots/full-crew.png)
@@ -25,6 +72,26 @@ A session has just finished:
 More photos: [on the desk](docs/photos/photo-3.jpg),
 [a finished session](docs/photos/photo-4.jpg),
 [up close](docs/photos/photo-1.jpg).
+
+## Download and run
+
+No programming needed. You need Windows 10 or 11.
+
+1. Get `StatusBoard.exe` from the
+   [latest release](https://github.com/IgorCulafic/StatusBoard/releases/latest).
+2. Move it to a folder where it can stay, for example `Documents\StatusBoard`.
+3. Double-click it. The program is not code-signed, so Windows may say it
+   "protected your PC": click **More info**, then **Run anyway**.
+4. The panel appears on your long screen, or as a strip along the bottom of your
+   main one. A blocky character also appears by the clock (you may need to click
+   the **^** arrow to see it). Right-click it for the settings.
+5. To have it start with Windows, tick **Start with Windows** in that menu.
+
+Nothing to see yet? Tick **Demo mode** in the same menu to watch it with made-up
+tasks.
+
+To remove it: untick **Start with Windows**, choose **Exit**, then delete the
+`.exe` and the folder `%USERPROFILE%\.statusboard`.
 
 ## Build and run
 
@@ -106,24 +173,11 @@ running. Without it the CPU tile says "no temp".
   Gadget*. Turn on its auto start.
 - **MSI Afterburner:** under *Settings > Monitoring*, tick *CPU temperature*.
   Turn on its start with Windows.
+
 ## The workshop
 
-While anything is being worked on, the left column shows one pixel worker per
-task. Each AI has its own:
-
-| Worker | Who |
-|---|---|
-| Blocky Claude Code character | Claude sessions; paler for their subagents |
-| Green robot | GPT, Codex |
-| Blue-violet sparkle | Gemini, Gemma |
-| Whale, cat, capybara | DeepSeek, Mistral, Qwen |
-| Llama | any other local model |
-| Astronaut, goggled head | Grok, Copilot |
-| Blue robot | any other program or job |
-
-They have 22 pastimes (hammering, welding, laundry, television, rocket
-launches, paperwork, cooking and so on) and move to another every 14 seconds.
-One that is waiting for you holds up a question mark. More than 12 shows "+N".
+While anything is being worked on, the left column shows one worker per task
+(see [Who's who](#whos-who)). More than 12 shows "+N".
 
 Claude Code sessions are read directly, and so are Codex and Gemini CLI logs
 while those tools run (built from their source code, not yet tried against the
