@@ -1,0 +1,126 @@
+//! Background thread that samples everything once a second.
+
+use crate::claude::{self, ClaudeReader};
+use crate::config::Config;
+use crate::gpu::Gpu;
+use crate::model::{Snapshot, now_ms};
+use crate::procs::Procs;
+use crate::{demo, jobs, others, services, temps};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const HISTORY: usize = 90;
+const PERIOD: Duration = Duration::from_millis(1000);
+
+pub struct Collector {
+    procs: Procs,
+    gpu: Gpu,
+    claude: ClaudeReader,
+    history: VecDeque<[f32; 4]>,
+    services: Vec<crate::model::Service>,
+    tick: u64,
+    started_ms: u64,
+}
+
+impl Collector {
+    pub fn new() -> Collector {
+        let mut procs = Procs::new();
+        procs.refresh();
+        Collector {
+            procs,
+            gpu: Gpu::new(),
+            claude: ClaudeReader::default(),
+            history: VecDeque::with_capacity(HISTORY),
+            services: Vec::new(),
+            tick: 0,
+            started_ms: now_ms(),
+        }
+    }
+
+    pub fn sample(&mut self, cfg: &Config) -> Snapshot {
+        self.procs.refresh();
+
+        let mut live = claude::session_files();
+        live.retain(|l| self.procs.is_claude(l.pid));
+        let done_ms = cfg.done_minutes * 60_000;
+        let mut sessions = self.claude.sessions(&live, done_ms);
+        let (codex, gemini) = self.procs.other_tools();
+        sessions.extend(others::sessions(codex, gemini, done_ms));
+        sessions.sort_by(|a, b| a.state.cmp(&b.state).then(b.since_ms.cmp(&a.since_ms)));
+
+        let owners: HashMap<u32, String> = live
+            .iter()
+            .filter_map(|l| {
+                let s = sessions.iter().find(|s| s.id == l.id)?;
+                Some((l.pid, s.title.clone()))
+            })
+            .collect();
+
+        if self.tick % 3 == 0 {
+            self.services = services::probe(&self.procs.servers());
+        }
+        self.tick += 1;
+
+        let mut all_jobs = jobs::read();
+        all_jobs.extend(self.procs.jobs(&self.gpu.per_process(), &owners, cfg));
+        // Ollama's process does not name its model, but its server does.
+        for job in all_jobs.iter_mut().filter(|j| j.server == "Ollama" && j.title == "AI model · Ollama") {
+            if let Some(s) = self.services.iter().find(|s| s.name == "Ollama" && s.detail != "no model loaded") {
+                job.title = format!("AI model · {}", s.detail);
+                job.agent = s.agent;
+            }
+        }
+        all_jobs.sort_by_key(|j| j.state);
+        let totals = self.gpu.totals();
+        let (ram_used, ram_total) = self.procs.ram();
+        let cpu = self.procs.cpu();
+        let ratio = |a: u64, b: u64| if b == 0 { 0.0 } else { a as f32 / b as f32 };
+        if self.history.len() == HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back([
+            cpu / 100.0,
+            totals.load.unwrap_or(0.0) / 100.0,
+            ratio(totals.vram_used, totals.vram_total),
+            ratio(ram_used, ram_total),
+        ]);
+
+        let mut snapshot = Snapshot {
+            demo: false,
+            sessions,
+            jobs: all_jobs,
+            services: self.services.clone(),
+            meters: crate::model::Meters {
+                cpu,
+                cpu_temp: temps::cpu(self.procs.is_running("hwinfo")),
+                ram_used,
+                gpu: totals.load,
+                vram_used: totals.vram_used,
+                vram_total: totals.vram_total,
+                gpu_temp: totals.temp,
+                history: self.history.clone(),
+            },
+        };
+        if cfg.demo {
+            demo::apply(&mut snapshot, self.started_ms, now_ms());
+        }
+        snapshot
+    }
+}
+
+pub fn spawn(shared: Arc<Mutex<Snapshot>>, config: Arc<Mutex<Config>>) {
+    thread::spawn(move || {
+        let mut collector = Collector::new();
+        loop {
+            let started = Instant::now();
+            let cfg = config.lock().map(|c| c.clone()).unwrap_or_default();
+            let snapshot = collector.sample(&cfg);
+            if let Ok(mut s) = shared.lock() {
+                *s = snapshot;
+            }
+            thread::sleep(PERIOD.saturating_sub(started.elapsed()).max(Duration::from_millis(200)));
+        }
+    });
+}
