@@ -248,7 +248,8 @@ fn scene(
     }
 
     let who = characters::of(agent, helper);
-    let sitting = chore == Some(Chore::Television);
+    let asleep = chore == Some(Chore::Sleeping);
+    let sitting = asleep || chore == Some(Chore::Television);
     // Squash down a cell in time with the work; sitting folds the legs away.
     let bob = if sitting { who.legs.len() as i32 - 1 } else { i32::from((t * 2.5).fract() < 0.5) };
     let top = who.top() + bob;
@@ -267,7 +268,7 @@ fn scene(
     }
 
     let (eyes, tall, colour) = who.eyes;
-    let blink = (t * 0.31).fract() < 0.05;
+    let blink = asleep || (t * 0.31).fract() < 0.05;
     for (ex, ey) in eyes {
         if blink {
             p.dot(1 + ex, top + ey + tall - 1, if tall > 1 { colour } else { (who.colour)(ex as usize, ey as usize) });
@@ -447,6 +448,19 @@ mod tests {
         for (name, agent, helper, chore, seconds) in cast {
             film(name, 1, 4, seconds, false, &[(agent, helper, Some(chore))]);
         }
+        let sneaky: [(&str, Chore, f32); 8] = [
+            ("eavesdropping", Eavesdropping, 6.4),
+            ("wiretapping", Wiretapping, 6.0),
+            ("spying", Spying, 6.0),
+            ("hacking", Hacking, 6.0),
+            ("sleeping", Sleeping, 6.0),
+            ("detecting", Detecting, 5.0),
+            ("safe-cracking", SafeCracking, 7.0),
+            ("hiding", Hiding, 7.0),
+        ];
+        for (name, chore, seconds) in sneaky {
+            film(name, 1, 8, seconds, false, &[(Agent::Claude, false, Some(chore))]);
+        }
         film("needs-you", 1, 4, 4.0, false, &[(Agent::Claude, false, None)]);
         film("arriving", 1, 4, 3.0, true, &[(Agent::Claude, false, Some(Sweeping))]);
         let mut everyone: Vec<Scene> = cast.iter().map(|&(_, a, h, c, _)| (a, h, Some(c))).collect();
@@ -521,5 +535,16 @@ mod tests {
             })
             .collect();
         sheet("poses.bmp", 8, &poses);
+        // The dressing-up ones, on every head.
+        let hats: Vec<_> = cast
+            .iter()
+            .flat_map(|&(a, h)| CHORES[22..].iter().map(move |&c| (a, h, Some(c), 1.3)))
+            .collect();
+        sheet("hats.bmp", 8, &hats);
+        let film: Vec<_> = CHORES[22..]
+            .iter()
+            .flat_map(|&c| (0..8).map(move |i| (Agent::Claude, false, Some(c), i as f32 * 0.9)))
+            .collect();
+        sheet("film.bmp", 8, &film);
     }
 }

@@ -28,12 +28,21 @@ pub enum Chore {
     Guitar,
     Telescope,
     Juggling,
+    Eavesdropping,
+    Wiretapping,
+    Spying,
+    Hacking,
+    Sleeping,
+    Detecting,
+    SafeCracking,
+    Hiding,
 }
 
 use Chore::*;
-pub const CHORES: [Chore; 22] = [
+pub const CHORES: [Chore; 30] = [
     Hammer, Saw, Solder, Weld, Type, Paint, Laundry, Television, Rocket, Paperwork, Cooking, Gardening, Weights,
     Sweeping, Reading, Coffee, Chemistry, Fishing, Digging, Guitar, Telescope, Juggling,
+    Eavesdropping, Wiretapping, Spying, Hacking, Sleeping, Detecting, SafeCracking, Hiding,
 ];
 
 /// Who is doing it: enough to draw an arm and to dress them.
@@ -124,6 +133,14 @@ pub fn draw(chore: Chore, p: &Pen, w: &Who) {
         Guitar => guitar(p, w, t),
         Telescope => telescope(p, w, t),
         Juggling => juggling(p, w, t),
+        Eavesdropping => eavesdropping(p, w, t),
+        Wiretapping => wiretapping(p, w, t),
+        Spying => spying(p, w, t),
+        Hacking => hacking(p, w, t),
+        Sleeping => sleeping(p, w, t),
+        Detecting => detecting(p, w, t),
+        SafeCracking => safe_cracking(p, w, t),
+        Hiding => hiding(p, w, t),
     }
 }
 
@@ -703,5 +720,383 @@ fn juggling(p: &Pen, w: &Who, t: f32) {
     p.r(22, 13, 6, 5, IRON);
     for (x, rgb) in [(22, GREEN), (24, PINK), (26, PURPLE)] {
         p.r(x, 11, 2, 2, rgb);
+    }
+}
+
+/// Scene position of the cell just under a hat.
+fn head(w: &Who) -> (i32, i32) {
+    (1 + w.crown.0, w.crown.1 + w.top)
+}
+
+fn eavesdropping(p: &Pen, w: &Who, t: f32) {
+    // The wall, cut through, with a room on the far side.
+    p.r(17, 1, 3, 17, 0x9A5B45);
+    for y in (2..18).step_by(3) {
+        p.r(17, y, 3, 1, 0x6E3F30);
+        p.dot(17 + (y / 3) % 3, y + 1, 0x6E3F30);
+    }
+    let turn = (t / 1.6) as u64;
+    let speaking = (turn % 2) as i32;
+    for (i, rgb) in [(0, SKY), (1, PINK)] {
+        let x = 21 + i * 5;
+        let hop = i32::from(i == speaking && (t * 5.0).fract() < 0.5);
+        p.r(x, 11 - hop, 4, 5, rgb);
+        p.r(x, 16, 1, 2, rgb);
+        p.r(x + 3, 16, 1, 2, rgb);
+        p.dot(x + 1, 12 - hop, INK);
+        p.dot(x + 2, 12 - hop, INK);
+    }
+    let x = 21 + speaking * 2;
+    p.r(x, 3, 7, 5, WHITE);
+    p.dot(22 + speaking * 5, 8, WHITE);
+    let said = 1 + ((t / 1.6).fract() * 5.0) as i32;
+    for (y, long) in [(4, 5), (6, 3 + speaking)] {
+        p.r(x + 1, y, said.min(long), 1, IRON);
+    }
+    // A glass against the wall, to hear through it.
+    hand(p, w, 14, 11);
+    p.r(15, 10, 2, 4, 0xA9DDF5);
+    p.r(16, 9, 1, 6, WHITE);
+    for i in 0..2 {
+        let q = (t * 0.9 + i as f32 * 0.5).fract();
+        let far = (q * 3.0) as i32;
+        p.a(15 - far, 9 - far, 1, 1, SPARK, 1.0 - q * 0.7);
+    }
+    // Did they really just say that?
+    if turn % 4 == 3 {
+        p.r(14, 1, 2, 4, GOLD);
+        p.r(14, 6, 2, 1, GOLD);
+    }
+}
+
+fn wiretapping(p: &Pen, w: &Who, t: f32) {
+    // What is being said, as a trace.
+    for i in 0..13 {
+        let loud = noise(w.seed + i, (t * 9.0) as u64) * (0.4 + 0.6 * (t * 1.1 + i as f32 * 0.4).sin().abs());
+        let tall = (loud * 3.5) as i32;
+        p.r(17 + i as i32, 3 - tall / 2, 1, 1 + tall, GREEN);
+    }
+    // A tape recorder.
+    table(p, 17, 15, 13);
+    p.r(18, 7, 12, 8, IRON);
+    p.r(19, 7, 10, 4, 0x363E55);
+    p.r(18, 12, 12, 1, INK);
+    let step = (t * 4.0) as i32 % 4;
+    for x in [19, 25] {
+        p.r(x + 1, 7, 2, 4, STEEL);
+        p.r(x, 8, 4, 2, STEEL);
+        let (dx, dy) = [(1, 7), (3, 8), (2, 10), (0, 9)][step as usize];
+        p.dot(x + dx, dy, INK);
+        let (dx, dy) = [(2, 10), (0, 9), (1, 7), (3, 8)][step as usize];
+        p.dot(x + dx, dy, INK);
+    }
+    p.r(23, 11, 2, 1, WOOD_DARK);
+    p.dot(28, 13, if (t * 1.2).fract() < 0.6 { RED } else { WOOD_DARK });
+    for i in 0..3 {
+        p.dot(20 + i * 2, 13, GOLD);
+    }
+    hand(p, w, 16, 12 + i32::from((t * 0.8).fract() < 0.3));
+    // Headphones, nodding along.
+    let (fx, fy, fw, _) = w.face;
+    let (left, right, over) = (fx - 1, 1 + fx + fw, head(w).1 - 1);
+    p.r(left + 1, over, right - left, 1, STEEL);
+    for x in [left, right] {
+        p.r(x, over + 1, 2, fy + w.top - over, STEEL);
+        p.r(x, fy + w.top + 1, 2, 3, RED);
+    }
+}
+
+fn spying(p: &Pen, w: &Who, t: f32) {
+    // A lit window across the street.
+    p.r(18, 2, 12, 16, 0x2B3553);
+    p.r(17, 1, 13, 1, 0x3C486E);
+    for (x, y) in [(19, 13), (23, 13), (27, 13)] {
+        let lit = noise(x as u64, (t / 3.0) as u64) > 0.6;
+        p.r(x, y, 2, 3, if lit { GOLD } else { 0x18203A });
+    }
+    p.r(20, 4, 9, 7, GOLD);
+    // Somebody paces up and down with something under their arm.
+    let k = (t / 6.0).fract();
+    let (q, to_right) = if k < 0.5 { (k * 2.0, 1) } else { (2.0 - k * 2.0, 0) };
+    let x = 20 + (q * 5.0) as i32;
+    p.r(x + 1, 5, 2, 2, INK);
+    p.r(x, 7, 4, 4, INK);
+    p.r(x + to_right * 3, 8, 1, 2, RED);
+    p.r(20, 4, 1, 7, RED);
+    p.r(28, 4, 1, 7, RED);
+    p.r(24, 4, 1, 7, WOOD_DARK);
+    fedora(p, w, 0x6B5540, INK);
+    // Binoculars, with a glint now and then.
+    let (fx, fy, fw, _) = w.face;
+    let (x, y, wide) = (1 + fx, fy + w.top + 1, ((fw - 1) / 2).max(1));
+    for x in [x, x + fw - wide] {
+        p.r(x, y, wide, 3, STEEL);
+        p.r(x + i32::from(wide > 2), y + 1, (wide - 2).max(1), 1, SKY);
+    }
+    p.r(x + wide, y + 1, fw - 2 * wide, 1, IRON);
+    let glint = (t / 2.4).fract();
+    if glint < 0.12 {
+        p.r(x + fw - 1, y - 1, 1, 3, WHITE);
+        p.r(x + fw - 2, y, 3, 1, WHITE);
+    }
+    // All from behind a bush.
+    let rustle = i32::from((t * 1.7).fract() < 0.25);
+    p.r(0, 15, 16, 3, BOARD);
+    for (i, x) in [0, 4, 8, 12].into_iter().enumerate() {
+        p.r(x + rustle * (i as i32 % 2), 14, 3, 1, BOARD);
+        p.dot(x + 1, 15 + i as i32 % 2, GREEN);
+        p.dot(x + 3, 17, 0x1F6E45);
+    }
+}
+
+fn fedora(p: &Pen, w: &Who, felt: u32, band: u32) {
+    let (x, y) = head(w);
+    p.r(x - 5, y - 1, 11, 1, felt);
+    p.r(x - 3, y - 2, 7, 1, band);
+    p.r(x - 3, y - 4, 7, 2, felt);
+    p.r(x - 2, y - 5, 2, 1, felt);
+    p.r(x + 1, y - 5, 2, 1, felt);
+}
+
+fn hacking(p: &Pen, w: &Who, t: f32) {
+    table(p, 17, 15, 13);
+    p.r(18, 2, 12, 11, IRON);
+    p.r(19, 3, 10, 9, INK);
+    p.r(23, 13, 2, 2, IRON);
+    let k = (t / 6.0).fract();
+    if k < 0.7 {
+        // Code pouring down the screen.
+        for i in 0..10 {
+            let speed = 5.0 + 6.0 * noise(w.seed, i);
+            let at = (t * speed + noise(i, 7) * 14.0) as i32 % 14;
+            for tail in 0..5 {
+                let y = at - tail;
+                if (0..9).contains(&y) {
+                    let rgb = if tail == 0 { WHITE } else { GREEN };
+                    p.a(19 + i as i32, 3 + y, 1, 1, rgb, 1.0 - tail as f32 * 0.2);
+                }
+            }
+        }
+    } else {
+        // The padlock springs open.
+        let open = i32::from(k > 0.78);
+        let rgb = if open == 1 { GREEN } else { RED };
+        p.r(20, 7, 8, 5, rgb);
+        p.r(23, 8, 2, 2, INK);
+        p.r(21, 4 - open, 6, 1, rgb);
+        p.r(21, 4 - open, 1, 3 + open, rgb);
+        p.r(26, 4 - open, 1, 3 - open, rgb);
+    }
+    p.a(15, 1, 15, 15, GREEN, 0.05);
+    p.r(17, 14, 6, 1, STEEL);
+    let tap = i32::from((t * 8.0).fract() < 0.5);
+    hand(p, w, 16, 12 + tap);
+    p.r(20, 13 - tap, 2, 1, w.rgb);
+    // Hood up, and a grinning mask over the face.
+    const HOOD: u32 = 0x47536E;
+    let (fx, fy, fw, fh) = w.face;
+    let (x, y, over) = (1 + fx, fy + w.top, head(w).1 - 1);
+    let tall = fh.max(5);
+    p.r(x, over - 1, fw, 1, HOOD);
+    p.r(x - 1, over, fw + 2, y - over, HOOD);
+    p.r(x - 2, over + 1, 2, y + tall - over, HOOD);
+    p.r(x + fw, over + 1, 2, y + tall - over, HOOD);
+    p.r(x, y, fw, tall, WHITE);
+    let eye = 1 + i32::from(fw >= 7);
+    for (at, brow) in [(1, 1), (fw - 1 - eye, fw - 1 - eye)] {
+        p.r(x + at, y + 1, eye, 1, INK);
+        p.a(x + brow, y, eye, 1, PURPLE, 0.8);
+    }
+    p.dot(x, y + 2, PINK);
+    p.dot(x + fw - 1, y + 2, PINK);
+    p.dot(x + 1, y + 3, INK);
+    p.dot(x + fw - 2, y + 3, INK);
+    p.r(x + 2, y + 4, (fw - 4).max(1), 1, INK);
+}
+
+fn sleeping(p: &Pen, w: &Who, t: f32) {
+    // Night outside.
+    p.r(20, 0, 10, 8, WOOD);
+    p.r(21, 1, 8, 6, 0x1B2550);
+    p.r(26, 2, 2, 3, SPARK);
+    p.dot(25, 1, SPARK);
+    p.dot(25, 5, SPARK);
+    for (i, (x, y)) in [(22, 2), (24, 3), (22, 5), (28, 6)].into_iter().enumerate() {
+        p.a(x, y, 1, 1, WHITE, 0.3 + 0.7 * (t * 1.3 + i as f32 * 1.9).sin().abs());
+    }
+    // An alarm clock, ignored.
+    table(p, 20, 14, 9);
+    p.dot(22, 9, GOLD);
+    p.dot(26, 9, GOLD);
+    p.r(22, 10, 5, 4, RED);
+    p.r(23, 11, 3, 2, WHITE);
+    p.dot(24, 12, INK);
+    p.dot(if t.fract() < 0.5 { 24 } else { 25 }, 11, INK);
+    // A blanket that goes up and down.
+    let breath = i32::from((t / 3.0).fract() < 0.5);
+    p.r(0, 14 - breath, 16, 4 + breath, BLUE);
+    p.r(0, 14 - breath, 16, 1, WHITE);
+    for (i, x) in [1, 5, 9, 13].into_iter().enumerate() {
+        p.r(x, 16 - (i as i32 % 2), 2, 2, if i % 2 == 0 { PURPLE } else { SKY });
+    }
+    // Nightcap, its tail over one side.
+    let (x, y) = head(w);
+    p.r(x - 4, y - 1, 9, 1, WHITE);
+    p.r(x - 3, y - 2, 7, 1, PURPLE);
+    p.r(x - 1, y - 3, 6, 1, PURPLE);
+    p.r(x + 1, y - 4, 5, 1, PURPLE);
+    p.r(x + 5, y - 3, 1, 2, PURPLE);
+    p.r(x + 5, y - 1 + breath, 2, 2, WHITE);
+    for i in 0..2 {
+        let q = (t / 3.0 + i as f32 / 2.0).fract();
+        let at = (15 + i32::from((q * 3.0).fract() < 0.5), 9 - (q * 12.0) as i32);
+        for (dy, row) in ["####", "..#.", ".#..", "####"].iter().enumerate() {
+            for (dx, c) in row.bytes().enumerate() {
+                if c == b'#' {
+                    p.a(at.0 + dx as i32, at.1 + dy as i32, 1, 1, WHITE, (q * 6.0).min(1.0) * (1.0 - q * 0.6));
+                }
+            }
+        }
+    }
+}
+
+fn detecting(p: &Pen, w: &Who, t: f32) {
+    // A mouse hole, and the culprit.
+    p.r(24, 10, 6, 8, 0x3A4260);
+    p.r(25, 13, 4, 5, INK);
+    p.r(26, 12, 2, 1, INK);
+    let k = (t / 5.0).fract();
+    let look = 1.0 - (2.0 * k - 1.0).abs();
+    if look < 0.35 {
+        p.r(26, 15, 3, 3, STEEL);
+        p.dot(26, 14, PINK);
+        p.dot(28, 14, PINK);
+        p.dot(26, 16, INK);
+        p.dot(28, 16, INK);
+        p.dot(27, 17, PINK);
+    }
+    for i in 0..4 {
+        p.dot(15 + i * 3, 17 - i % 2, GOLD);
+    }
+    // The glass goes along the trail and makes it bigger.
+    let x = 16 + (look * 5.0) as i32;
+    hand(p, w, x - 2, 9);
+    line(p, (x - 1, 10), (x, 11), WOOD);
+    p.a(x + 1, 12, 5, 5, SKY, 0.35);
+    p.r(x + 1, 11, 5, 1, STEEL);
+    p.r(x + 1, 17, 5, 1, STEEL);
+    p.r(x, 12, 1, 5, STEEL);
+    p.r(x + 6, 12, 1, 5, STEEL);
+    p.r(x + 2, 14, 3, 2, GOLD);
+    for at in [1, 3, 5] {
+        p.dot(x + at, 12, GOLD);
+    }
+    if look > 0.8 {
+        p.r(20, 2, 2, 4, SPARK);
+        p.r(20, 7, 2, 1, SPARK);
+    }
+    // A checked cap with a peak at each end.
+    let (hx, hy) = head(w);
+    p.r(hx - 6, hy - 1, 13, 1, WOOD_DARK);
+    for (dy, half) in [(2, 4), (3, 4), (4, 2)] {
+        for dx in -half..=half {
+            p.dot(hx + dx, hy - dy, if (dx + dy) % 2 == 0 { WOOD } else { 0x8E5F36 });
+        }
+    }
+    p.r(hx, hy - 5, 1, 1, RED);
+}
+
+fn safe_cracking(p: &Pen, w: &Who, t: f32) {
+    let k = (t / 7.0).fract();
+    p.r(18, 5, 12, 12, IRON);
+    p.r(19, 17, 2, 1, STEEL);
+    p.r(27, 17, 2, 1, STEEL);
+    if k < 0.7 {
+        p.r(19, 6, 10, 10, 0x8089A0);
+        p.r(28, 8, 1, 2, INK);
+        p.r(28, 13, 1, 2, INK);
+        // The dial, a few clicks one way, then the other.
+        p.r(22, 8, 4, 6, STEEL);
+        p.r(21, 9, 6, 4, STEEL);
+        let turn = ((t * 0.9).sin() * 8.0).round() as i32;
+        let (x, y) = [(23, 8), (25, 9), (26, 11), (25, 12), (23, 13), (22, 12), (21, 10), (22, 9)][turn.rem_euclid(8) as usize];
+        p.dot(x, y, RED);
+        p.r(23, 10, 2, 2, IRON);
+        // Lamps for the numbers found so far.
+        for i in 0..3 {
+            p.dot(20 + i * 2, 6, if k > 0.2 * (i + 1) as f32 { GREEN } else { INK });
+        }
+        hand(p, w, 19, 11);
+        line(p, (14, 9), (19, 14), RED);
+        if (t * 3.0).fract() < 0.3 {
+            p.dot(20, 3, SPARK);
+            p.dot(23, 2, SPARK);
+            p.dot(26, 3, SPARK);
+        }
+    } else {
+        // Open, and full of treasure.
+        let q = (k - 0.7) / 0.3;
+        p.r(19, 6, 10, 10, INK);
+        p.r(19, 14, 10, 2, GOLD);
+        p.r(20, 12, 7, 2, GOLD);
+        p.r(22, 10, 4, 2, SPARK);
+        p.r(20, 8, 2, 2, SKY);
+        p.r(26, 11, 2, 2, PINK);
+        p.a(16, 3, 14, 14, SPARK, 0.16);
+        for i in 0..5 {
+            let s = (q * 2.0 + noise(w.seed, i)).fract();
+            p.a(19 + (noise(i, 5) * 10.0) as i32, 9 - (s * 8.0) as i32, 1, 1, SPARK, 1.0 - s);
+        }
+        let cheer = i32::from((t * 4.0).fract() < 0.5);
+        hand(p, w, 15, 7 + cheer);
+    }
+    // A woolly hat pulled well down.
+    let (x, y) = head(w);
+    const WOOL: u32 = 0x4B587A;
+    p.r(x - 4, y - 1, 9, 2, 0x6C7BA3);
+    p.r(x - 3, y - 3, 7, 2, WOOL);
+    p.r(x - 1, y - 4, 3, 1, WOOL);
+}
+
+fn hiding(p: &Pen, w: &Who, t: f32) {
+    // A guard walks up with a torch, turns round and leaves again.
+    let k = (t / 7.0).fract();
+    let near = 1.0 - (2.0 * k - 1.0).abs();
+    let x = 26 - (near * 5.0) as i32;
+    let coming = k < 0.55;
+    let step = i32::from((t * 4.0).fract() < 0.5);
+    p.r(x, 9, 4, 6, BLUE);
+    p.r(x, 9, 4, 3, 0xE8C39E);
+    p.r(x, 7, 4, 2, 0x33508F);
+    p.r(if coming { x - 1 } else { x + 1 }, 8, 4, 1, 0x33508F);
+    p.r(x, 15, 1, 3 - step, BLUE);
+    p.r(x + 3, 15, 1, 2 + step, BLUE);
+    let (eye, torch) = if coming { (x, x - 2) } else { (x + 3, x + 4) };
+    p.dot(eye, 10, INK);
+    p.r(torch, 12, 2, 1, STEEL);
+    for i in 1..9 {
+        let at = if coming { torch - i } else { torch + 1 + i };
+        p.a(at, 12 - i / 3, 1, 1 + 2 * (i / 3), SPARK, 0.4 - 0.03 * i as f32);
+    }
+    // Nobody here, only a box. It gets up again when the guard has gone.
+    let seen = (0.2..0.75).contains(&k);
+    let lift = if seen { 0 } else { 3 + step };
+    let top = w.top.min(8) - 1 - lift;
+    let bottom = 17 - lift;
+    p.r(0, top, 15, bottom - top + 1, 0xC1905A);
+    p.r(0, top, 15, 1, 0xDDB27C);
+    p.r(6, top, 3, 3, 0xE9D3A6);
+    p.r(0, bottom, 15, 1, 0x93683B);
+    p.r(14, top, 1, bottom - top + 1, 0x93683B);
+    // This way up.
+    p.r(11, bottom - 4, 1, 3, 0x74492A);
+    p.r(10, bottom - 3, 3, 1, 0x74492A);
+    // Eyes in the slot follow the guard.
+    p.r(2, top + 4, 9, 2, INK);
+    if (t * 0.4).fract() > 0.06 {
+        let watch = i32::from(near > 0.4);
+        for x in [4, 8] {
+            p.r(x + watch, top + 4, 1, 2, WHITE);
+        }
     }
 }

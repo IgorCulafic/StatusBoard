@@ -49,16 +49,35 @@ Every task gets its own little worker, and the character tells you which AI is o
 
 ### What they get up to
 
-What a worker is doing is just for fun: there are 22 pastimes, and each moves on
+What a worker is doing is just for fun: there are 30 pastimes, and each moves on
 to another every 14 seconds.
 
 <p align="center">
-  <img src="docs/sprites/chores.gif" width="720" alt="All 22 pastimes">
+  <img src="docs/sprites/chores.gif" width="720" alt="All 30 pastimes">
 </p>
 
 Hammering, sawing, soldering, welding, typing, painting, laundry, television,
 rockets, paperwork, cooking, gardening, weights, sweeping, reading, coffee,
-chemistry, fishing, digging, guitar, stargazing and juggling.
+chemistry, fishing, digging, guitar, stargazing, juggling, eavesdropping,
+wiretapping, spying, hacking, sleeping, detective work, safe-cracking and hiding
+in a box.
+
+Some of them are up to no good:
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/sprites/eavesdropping.gif" width="180" alt="Character holding a glass to a wall"><br><b>Eavesdropping</b></td>
+    <td align="center"><img src="docs/sprites/wiretapping.gif" width="180" alt="Character in headphones at a tape recorder"><br><b>Wiretapping</b></td>
+    <td align="center"><img src="docs/sprites/spying.gif" width="180" alt="Character with binoculars behind a bush"><br><b>Spying</b></td>
+    <td align="center"><img src="docs/sprites/hacking.gif" width="180" alt="Hooded character in a grinning mask at a computer"><br><b>Hacking</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/sprites/sleeping.gif" width="180" alt="Character asleep in a nightcap"><br><b>Sleeping</b></td>
+    <td align="center"><img src="docs/sprites/detecting.gif" width="180" alt="Character following footprints with a magnifying glass"><br><b>Detective work</b></td>
+    <td align="center"><img src="docs/sprites/safe-cracking.gif" width="180" alt="Character turning the dial of a safe"><br><b>Safe-cracking</b></td>
+    <td align="center"><img src="docs/sprites/hiding.gif" width="180" alt="Character under a cardboard box while a guard walks by"><br><b>Hiding in a box</b></td>
+  </tr>
+</table>
 
 ## Screenshots
 
