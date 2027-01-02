@@ -1,7 +1,7 @@
 //! Turns the process list into "what is this PC busy with".
 
 use crate::config::Config;
-use crate::model::{Agent, Job, Kind, State, Target, now_ms};
+use crate::model::{Agent, Job, Kind, State, THIS, Target, now_ms};
 use std::collections::{HashMap, HashSet};
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -200,6 +200,11 @@ impl Procs {
         })
     }
 
+    /// Is this pid still a Grok process?
+    pub fn is_grok(&self, pid: u32) -> bool {
+        self.sys.process(Pid::from_u32(pid)).is_some_and(|p| agent_of(&base_name(p), &args_of(p)) == Agent::Grok)
+    }
+
     /// Local AI servers that are running, with the port to ask.
     pub fn servers(&self) -> Vec<Server> {
         let mut out: Vec<Server> = Vec::new();
@@ -337,6 +342,7 @@ impl Procs {
             if work && t.listed() && t.last - t.first >= REPORT_MS {
                 self.finished.retain(|j| j.title != t.title);
                 self.finished.push(Job {
+                    on: THIS.into(),
                     target: Target::Window { pids: t.pids, hint: String::new() },
                     agent: t.agent,
                     kind: t.kind,
@@ -358,6 +364,7 @@ impl Procs {
             .values()
             .filter(|t| t.listed())
             .map(|t| Job {
+                on: THIS.into(),
                 target: Target::Window { pids: t.pids.clone(), hint: String::new() },
                 agent: t.agent,
                 kind: t.kind,
@@ -485,6 +492,9 @@ fn agent_of(name: &str, args: &[String]) -> Agent {
     match name {
         "codex" => Agent::Gpt,
         "gemini" => Agent::Gemini,
+        // The second is what it is called when built from its source.
+        "grok" | "xai-grok-pager" => Agent::Grok,
+        "node" | "bun" if args.iter().any(|a| a.contains("grok-cli")) => Agent::Grok,
         "node" | "bun" if args.iter().any(|a| a.contains("gemini-cli") || a.contains("@google/gemini")) => {
             Agent::Gemini
         }
@@ -566,6 +576,7 @@ fn classify(name: &str, shown: &str, args: &[String], cwd: &str, exe: &str, watc
         "obs64" => what("Recording · OBS".into(), "", Kind::Work, Bar::Editor),
         "codex" => what("AI agent · Codex".into(), &folder, Kind::Ai, Bar::Tool),
         "gemini" => what("AI agent · Gemini CLI".into(), &folder, Kind::Ai, Bar::Tool),
+        "grok" | "xai-grok-pager" => what("AI agent · Grok".into(), &folder, Kind::Ai, Bar::Tool),
         "llama-server" | "llama-cli" | "llama-swap" | "ollama" | "ollama_llama_server" | "koboldcpp" => {
             let program = match name {
                 "ollama" | "ollama_llama_server" => "Ollama",
@@ -589,6 +600,7 @@ fn classify(name: &str, shown: &str, args: &[String], cwd: &str, exe: &str, watc
             }
             match agent_of(name, args) {
                 Agent::Gemini => return what("AI agent · Gemini CLI".into(), &folder, Kind::Ai, Bar::Tool),
+                Agent::Grok => return what("AI agent · Grok".into(), &folder, Kind::Ai, Bar::Tool),
                 Agent::Gpt => return what("AI agent · Codex".into(), &folder, Kind::Ai, Bar::Tool),
                 _ => {}
             }

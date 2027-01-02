@@ -15,7 +15,8 @@ mod imp {
 
     pub fn go(target: &Target) {
         match target {
-            Target::Nowhere => {}
+            // A view is the panel's own business.
+            Target::Nowhere | Target::View(_) => {}
             Target::ClaudeApp { id, pids } => {
                 // The app is raised first and then asked for the session, so it
                 // has the last word on which of its windows ends up in front.
@@ -124,7 +125,8 @@ mod imp {
 
     pub fn go(target: &Target) {
         match target {
-            Target::Nowhere => {}
+            // A view is the panel's own business.
+            Target::Nowhere | Target::View(_) => {}
             Target::ClaudeApp { id, pids } => {
                 let link = format!("claude://code/continue?session={id}");
                 let pids = pids.clone();

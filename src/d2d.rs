@@ -1,6 +1,6 @@
 //! Draws the panel with Direct2D and DirectWrite.
 
-use crate::render::{self, Align, BG, DESIGN_HEIGHT, Font, Frame, Hit, Rect, Surface, TEXT};
+use crate::render::{self, Align, BG, Drawn, Font, Frame, Rect, Space, Surface, TEXT};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
@@ -142,8 +142,7 @@ impl Renderer {
     }
 
     fn create_target(&mut self, hwnd: HWND, width: u32, height: u32) -> Result<()> {
-        let dpi = 96.0 * height as f32 / DESIGN_HEIGHT;
-        let props = D2D1_RENDER_TARGET_PROPERTIES { dpiX: dpi, dpiY: dpi, ..Default::default() };
+        let props = D2D1_RENDER_TARGET_PROPERTIES::default();
         let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
             hwnd,
             pixelSize: D2D_SIZE_U { width, height },
@@ -157,26 +156,26 @@ impl Renderer {
         Ok(())
     }
 
-    /// Paint a frame and say what in it can be clicked.
-    pub fn draw(&mut self, hwnd: HWND, width: u32, height: u32, frame: &Frame) -> Vec<Hit> {
+    /// Paint a frame to fill a window of this many pixels.
+    pub fn draw(&mut self, hwnd: HWND, (width, height): (u32, u32), space: &Space, frame: &Frame) -> Drawn {
         if width == 0 || height == 0 {
-            return Vec::new();
+            return Drawn::default();
         }
         if self.target.is_none() && self.create_target(hwnd, width, height).is_err() {
-            return Vec::new();
+            return Drawn::default();
         }
-        let Some((rt, brush)) = &self.target else { return Vec::new() };
+        let Some((rt, brush)) = &self.target else { return Drawn::default() };
         let screen = Screen { rt, brush, fonts: &self.fonts };
-        let design_width = width as f32 * DESIGN_HEIGHT / height as f32;
-        let (hits, failed) = unsafe {
+        let (drawn, failed) = unsafe {
+            rt.SetDpi(96.0 * space.scale, 96.0 * space.scale);
             rt.BeginDraw();
             rt.Clear(Some(&color(BG, 1.0)));
-            let hits = render::draw(&screen, design_width, frame);
-            (hits, rt.EndDraw(None, None).is_err())
+            let drawn = render::draw(&screen, space, frame);
+            (drawn, rt.EndDraw(None, None).is_err())
         };
         if failed {
             self.target = None;
         }
-        hits
+        drawn
     }
 }

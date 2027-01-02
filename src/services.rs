@@ -1,6 +1,6 @@
 //! Asks local AI servers (on 127.0.0.1 only) whether they are generating.
 
-use crate::model::{Agent, Service, Target, clip};
+use crate::model::{Agent, Service, THIS, Target, clip};
 use crate::procs::{Server, ServerKind};
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -28,7 +28,7 @@ fn probe_one(s: &Server) -> Service {
             ServerKind::Ollama => None,
         };
         let target = page.map_or(Target::Nowhere, |p| Target::Open(format!("http://127.0.0.1:{}{p}", s.port)));
-        Service { name: name.into(), busy, detail, agent, target }
+        Service { on: THIS.into(), name: name.into(), busy, detail, agent, target }
     };
     match s.kind {
         ServerKind::LlamaServer => match get(s.port, "/slots").as_ref().and_then(Value::as_array) {

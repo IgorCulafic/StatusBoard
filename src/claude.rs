@@ -4,7 +4,7 @@
 //! status; the transcript under `~/.claude/projects` shows the current tool.
 //! Nothing here writes to those folders.
 
-use crate::model::{Agent, Session, State, Target, clip, millis, now_ms};
+use crate::model::{Agent, Session, State, THIS, Target, clip, millis, now_ms};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -135,7 +135,7 @@ impl ClaudeReader {
             activity = format!("{agents} {plural} · {activity}");
         }
 
-        Session { id: l.id.clone(), title, folder, state, activity, since_ms, took_ms, agents, agent: Agent::Claude, target: Target::Nowhere }
+        Session { on: THIS.into(), id: l.id.clone(), title, folder, state, activity, since_ms, took_ms, agents, agent: Agent::Claude, target: Target::Nowhere }
     }
 
     fn transcript(&mut self, id: &str) -> Option<PathBuf> {

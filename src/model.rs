@@ -79,10 +79,17 @@ pub enum Target {
     Window { pids: Vec<u32>, hint: String },
     /// A web page or a folder.
     Open(String),
+    /// Something on the panel itself: show only this computer, or "all".
+    View(String),
 }
+
+/// The id of the computer the panel runs on.
+pub const THIS: &str = "this";
 
 #[derive(Clone, Debug)]
 pub struct Session {
+    /// The id of the computer it runs on.
+    pub on: String,
     pub target: Target,
     pub agent: Agent,
     pub id: String,
@@ -133,9 +140,11 @@ impl Job {
 
 #[derive(Clone, Debug)]
 pub struct Job {
+    pub on: String,
     pub target: Target,
     pub agent: Agent,
-    pub kind: Kind,    /// The AI server this process is, under the name its `Service` has.
+    pub kind: Kind,
+    /// The AI server this process is, under the name its `Service` has.
     pub server: &'static str,
     pub title: String,
     pub detail: String,
@@ -150,6 +159,7 @@ pub struct Job {
 
 #[derive(Clone, Debug)]
 pub struct Service {
+    pub on: String,
     /// Its web page, if it has one.
     pub target: Target,
     pub agent: Agent,
@@ -168,10 +178,23 @@ pub struct Meters {
     pub vram_used: u64,
     pub vram_total: u64,
     pub gpu_temp: Option<u32>,
+    /// What the graphics card draws, in watts.
+    pub gpu_watts: Option<f32>,
     /// Recent samples of [cpu, gpu, vram, ram], each 0 ..= 1.
     pub history: VecDeque<[f32; 4]>,
 }
 
+/// One of the computers on the panel.
+#[derive(Clone, Debug, Default)]
+pub struct Computer {
+    pub id: String,
+    pub name: String,
+    /// Since when nothing has been heard from it; 0 for never.
+    pub away: Option<u64>,
+    pub meters: Meters,
+}
+
+/// What every computer on the panel is doing.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     /// The sessions and jobs are made up, for showing the panel off.
@@ -179,7 +202,21 @@ pub struct Snapshot {
     pub sessions: Vec<Session>,
     pub jobs: Vec<Job>,
     pub services: Vec<Service>,
-    pub meters: Meters,
+    /// This one first. Empty until the first sample has been taken.
+    pub computers: Vec<Computer>,
+}
+
+impl Snapshot {
+    /// The name of a computer other than this one.
+    pub fn elsewhere(&self, id: &str) -> Option<&str> {
+        self.computers.iter().find(|c| c.id == id && id != THIS).map(|c| c.name.as_str())
+    }
+
+    /// The most urgent things first.
+    pub fn sort(&mut self) {
+        self.sessions.sort_by(|a, b| a.state.cmp(&b.state).then(b.since_ms.cmp(&a.since_ms)));
+        self.jobs.sort_by_key(|j| j.state);
+    }
 }
 
 pub fn now_ms() -> u64 {

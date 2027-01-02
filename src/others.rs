@@ -1,10 +1,10 @@
-//! Codex (GPT) and Gemini CLI sessions, read from the logs those tools write.
-//! The formats come from their public source code; neither tool was available to
-//! test against. Nothing here writes to their folders.
+//! Codex (GPT), Gemini CLI and Grok Build sessions, read from the logs those
+//! tools write. The formats come from their public source code; none of them was
+//! available to test against. Nothing here writes to their folders.
 
 use crate::claude::read_tail;
 use crate::config::home;
-use crate::model::{Agent, Session, State, Target, clip, millis, now_ms};
+use crate::model::{Agent, Session, State, THIS, Target, clip, millis, now_ms};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -56,6 +56,106 @@ pub fn sessions(codex_running: bool, gemini_running: bool, done_ms: u64) -> Vec<
     out
 }
 
+/// Open Grok sessions, each with the process it runs in. Grok keeps a list of
+/// them, and a log of what happens in each.
+pub fn grok(running: &dyn Fn(u32) -> bool, done_ms: u64) -> Vec<(Session, u32)> {
+    let root = env_dir("GROK_HOME").unwrap_or_else(|| home().join(".grok"));
+    let Some(open) = fs::read(root.join("active_sessions.json")).ok() else { return Vec::new() };
+    let Ok(Value::Array(open)) = serde_json::from_slice::<Value>(&open) else { return Vec::new() };
+    let projects = dirs(&root.join("sessions"));
+    open.iter()
+        .filter_map(|v| {
+            let pid = u32::try_from(v["pid"].as_u64()?).ok().filter(|&p| running(p))?;
+            let id = v["session_id"].as_str()?;
+            // It becomes part of a path, so nothing but a plain name will do.
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return None;
+            }
+            let opened = v["opened_at"].as_str().and_then(iso_ms).unwrap_or_else(now_ms);
+            let folder = v["cwd"].as_str().and_then(file_name).unwrap_or_else(|| "Grok".into());
+            let files = projects.iter().map(|p| p.join(id)).find(|p| p.is_dir());
+            let log = files.as_ref().map(|f| f.join("events.jsonl"));
+            let turn = log.and_then(|l| read_tail(&l, len(&l))).and_then(|t| grok_turn(&t));
+            let title = files.and_then(|f| grok_title(&f)).unwrap_or_else(|| folder.clone());
+
+            let (state, activity, since_ms, took_ms) = match turn {
+                // Opened, and nothing asked of it yet.
+                None => (State::Idle, String::new(), opened, None),
+                Some(t) if t.state == State::Done => {
+                    let end = t.ended.unwrap_or(opened);
+                    let took = t.started.map(|s| end.saturating_sub(s));
+                    let state = if now_ms().saturating_sub(end) < done_ms { State::Done } else { State::Idle };
+                    (state, "Finished — your turn".to_string(), end, took)
+                }
+                Some(t) => (t.state, t.activity, t.started.unwrap_or(opened), None),
+            };
+            let id = format!("Grok/{id}");
+            let target = Target::Nowhere;
+            Some((Session { on: THIS.into(), target, agent: Agent::Grok, id, title, folder, state, activity, since_ms, took_ms, agents: 0 }, pid))
+        })
+        .collect()
+}
+
+/// The name Grok gave a session, or the one you gave it.
+fn grok_title(folder: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&fs::read(folder.join("summary.json")).ok()?).ok()?;
+    let title = v["generated_title"].as_str().filter(|t| !t.trim().is_empty()).or(v["session_summary"].as_str())?;
+    Some(clip(title, 110)).filter(|t| !t.is_empty())
+}
+
+fn grok_turn(tail: &str) -> Option<Turn> {
+    let mut turn: Option<Turn> = None;
+    // Tools run side by side, so remember each until it is done.
+    let mut tools: Vec<String> = Vec::new();
+    let mut permission = None;
+    for line in tail.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let at = v["ts"].as_str().and_then(iso_ms);
+        let tool = || v["tool_name"].as_str().unwrap_or("tool").to_string();
+        match v["type"].as_str().unwrap_or("") {
+            "turn_started" => {
+                turn = Some(Turn { state: State::Working, activity: String::new(), started: at, ended: None });
+                tools.clear();
+                permission = None;
+            }
+            "tool_started" => tools.push(tool()),
+            "tool_completed" => {
+                let name = tool();
+                if let Some(i) = tools.iter().position(|t| *t == name) {
+                    tools.remove(i);
+                }
+            }
+            "permission_requested" => permission = Some(tool()),
+            "permission_resolved" => permission = None,
+            "turn_ended" => {
+                let started = turn.as_ref().and_then(|t| t.started);
+                turn = Some(Turn { state: State::Done, activity: String::new(), started, ended: at });
+                continue;
+            }
+            "first_token" | "loop_started" | "phase_changed" => {}
+            _ => continue,
+        }
+        // The start of a very long turn may have scrolled out of the tail.
+        if turn.is_none() {
+            turn = Some(Turn { state: State::Working, activity: String::new(), started: None, ended: None });
+        }
+    }
+    let mut turn = turn?;
+    if turn.state == State::Working {
+        let words = |tool: &str| clip(&tool.replace('_', " "), 60);
+        (turn.state, turn.activity) = if let Some(tool) = permission {
+            (State::Waiting, format!("Asking to use: {}", words(&tool)))
+        } else if tools.iter().any(|t| t.starts_with("ask_user")) {
+            (State::Waiting, "Asking you a question".into())
+        } else if let Some(tool) = tools.last() {
+            (State::Working, format!("Using: {}", words(tool)))
+        } else {
+            (State::Working, "Thinking".into())
+        };
+    }
+    Some(turn)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn session(
     agent: Agent,
@@ -78,6 +178,7 @@ fn session(
     };
     let activity = if turn.state == State::Done { "Finished — your turn".into() } else { turn.activity };
     Some(Session {
+        on: THIS.into(),
         target: Target::Nowhere,
         agent,
         id: format!("{tool}/{}", path.display()),
@@ -296,5 +397,32 @@ mod tests {
         let done = gemini_turn(&[prompt, reply, r#"{"$set":{}}"#].join("\n"), true).unwrap();
         assert_eq!(done.state, State::Done);
         assert!(done.started.is_some());
+    }
+
+    #[test]
+    fn grok_works_asks_and_finishes() {
+        let start = r#"{"ts":"2026-12-30T05:00:00.000Z","type":"turn_started","session_id":"s","turn_number":1}"#;
+        let tool = r#"{"ts":"2026-12-30T05:00:05.000Z","type":"tool_started","tool_name":"run_terminal_cmd"}"#;
+        let ask = r#"{"ts":"2026-12-30T05:00:06.000Z","type":"permission_requested","tool_name":"run_terminal_cmd"}"#;
+        let yes = r#"{"ts":"2026-12-30T05:00:09.000Z","type":"permission_resolved","tool_name":"run_terminal_cmd","decision":"allow","wait_ms":3000}"#;
+        let ran = r#"{"ts":"2026-12-30T05:00:30.000Z","type":"tool_completed","tool_name":"run_terminal_cmd","duration_ms":1,"outcome":"success"}"#;
+        let end = r#"{"ts":"2026-12-30T05:01:00.000Z","type":"turn_ended","outcome":"completed"}"#;
+        let after = |lines: &[&str]| grok_turn(&lines.join("\n")).unwrap();
+        assert_eq!(after(&[start]).activity, "Thinking");
+        assert_eq!(after(&[start, tool]).activity, "Using: run terminal cmd");
+        assert_eq!(after(&[start, tool, ask]).state, State::Waiting);
+        assert_eq!(after(&[start, tool, ask, yes]).state, State::Working);
+        assert_eq!(after(&[start, tool, ask, yes, ran]).activity, "Thinking");
+        let done = after(&[start, tool, ask, yes, ran, end]);
+        assert_eq!(done.state, State::Done);
+        assert_eq!(done.ended.unwrap() - done.started.unwrap(), 60_000);
+        // Something logged between turns does not start one.
+        let between = r#"{"ts":"2026-12-30T05:02:00.000Z","type":"phase_changed","phase":"waiting_for_model"}"#;
+        assert_eq!(after(&[start, end, between]).state, State::Done);
+        // The beginning of a long turn can be missing.
+        assert_eq!(after(&[tool]).state, State::Working);
+        assert!(grok_turn("").is_none());
+        let question = r#"{"type":"tool_started","tool_name":"ask_user_question"}"#;
+        assert_eq!(after(&[start, question]).state, State::Waiting);
     }
 }

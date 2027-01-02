@@ -13,6 +13,7 @@ pub struct Totals {
     pub vram_used: u64,
     pub vram_total: u64,
     pub temp: Option<u32>,
+    pub watts: Option<f32>,
 }
 
 /// Per process: percent of the GPU used and bytes of video memory held.
@@ -31,6 +32,7 @@ mod nvidia {
             t.vram_used = m.used;
             t.vram_total = m.total;
         }
+        t.watts = dev.power_usage().ok().map(|milli| milli as f32 / 1000.0);
         t.temp = dev.temperature(TemperatureSensor::Gpu).ok();
         Some(t)
     }
@@ -197,15 +199,14 @@ mod imp {
     fn amd() -> Option<Totals> {
         let cards = fs::read_dir("/sys/class/drm").ok()?.flatten().map(|e| e.path().join("device"));
         let card: PathBuf = cards.into_iter().find(|d| d.join("gpu_busy_percent").is_file())?;
-        let sensors = fs::read_dir(card.join("hwmon")).ok().into_iter().flatten().flatten();
+        let sensors: Vec<PathBuf> =
+            fs::read_dir(card.join("hwmon")).ok().into_iter().flatten().flatten().map(|s| s.path()).collect();
         Some(Totals {
             load: number(&card.join("gpu_busy_percent")).map(|n| n as f32),
             vram_used: number(&card.join("mem_info_vram_used")).unwrap_or(0),
             vram_total: number(&card.join("mem_info_vram_total")).unwrap_or(0),
-            temp: sensors
-                .filter_map(|s| number(&s.path().join("temp1_input")))
-                .next()
-                .map(|milli| (milli / 1000) as u32),
+            temp: sensors.iter().find_map(|s| number(&s.join("temp1_input"))).map(|milli| (milli / 1000) as u32),
+            watts: sensors.iter().find_map(|s| number(&s.join("power1_average"))).map(|micro| micro as f32 / 1e6),
         })
     }
 }

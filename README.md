@@ -4,9 +4,10 @@
   <img src="docs/sprites/banner.gif" width="900" alt="A dozen little pixel characters, each busy with something">
 </p>
 
-A native panel (written in Rust) for a small long screen. It shows what Claude
-Code, other AI tools and this computer are working on. It runs on Windows, Linux
-and macOS, on Intel, AMD and ARM processors.
+A native panel (written in Rust) that shows what Claude Code, other AI tools and
+your computers are working on. It was made for a small long screen, but it also
+fits along any edge of an ordinary one, or fills it. It runs on Windows, Linux and
+macOS, on Intel, AMD and ARM processors.
 
 **[Download StatusBoard](https://github.com/IgorCulafic/StatusBoard/releases/latest)**
 and see [how to use it](#download-and-run). On Windows, the CPU temperature also
@@ -30,7 +31,7 @@ Every task gets its own little worker, and the character tells you which AI is o
   </tr>
   <tr>
     <td align="center"><img src="docs/sprites/qwen.gif" width="120" alt="Capybara making coffee"><br><b>Qwen</b><br>Qwen models</td>
-    <td align="center"><img src="docs/sprites/grok.gif" width="120" alt="Astronaut launching a rocket"><br><b>Grok</b><br>Anything called Grok</td>
+    <td align="center"><img src="docs/sprites/grok.gif" width="120" alt="Astronaut launching a rocket"><br><b>Grok</b><br>Grok's command line and models</td>
     <td align="center"><img src="docs/sprites/copilot.gif" width="120" alt="Goggled head soldering"><br><b>Copilot</b><br>Anything called Copilot</td>
     <td align="center"><img src="docs/sprites/llama.gif" width="120" alt="Llama watering a plant"><br><b>Llama</b><br>Any other local model</td>
     <td align="center"><img src="docs/sprites/other.gif" width="120" alt="Blue robot welding"><br><b>Robot</b><br>Builds, renders, downloads and the like</td>
@@ -79,6 +80,59 @@ Some of them are up to no good:
   </tr>
 </table>
 
+## On any screen
+
+Right-click the panel and choose **Position**:
+
+![The panel down the side of a screen, and filling one](docs/screenshots/layouts.png)
+
+| Position | What it does |
+|---|---|
+| Automatic | fills a long screen, or makes a strip along the bottom of an ordinary one |
+| Left side, Right side | a tall bar, clear of the taskbar |
+| Top, Bottom | a strip |
+| Whole screen | everything, large |
+| Window | floats where you put it |
+
+Drag the panel's inner edge to make it wider or narrower, or pick a **Size** in the
+menu. On Windows, **Keep other windows clear of it** (under Position) makes
+maximised windows stop at the panel, as they do at the taskbar.
+
+## Several computers
+
+One panel can show more than one computer: what each is doing, its load, memory
+and temperatures, and how many watts its graphics card draws.
+
+1. On the computer with the panel, right-click it and choose **Computers > Add a
+   computer**. That copies a code.
+2. Get the code to the other computer and copy it there. Open StatusBoard on it,
+   right-click and choose **Computers > Paste a code**.
+3. Do the same again, with a new code, for each further computer.
+
+If there is room, all of them are shown at once. If not, click the names above the
+meters to switch, or choose under **Computers** what to show. A computer that is
+off or out of reach says when it was last seen.
+
+A computer without a screen can send too:
+
+```sh
+./statusboard --share SB1-...     # the code; remembered, so leave it out next time
+```
+
+**What is sent:** the computer's name, the titles, folder names and current step
+of AI sessions, the names of running jobs, and the meters. Not your files, and not
+what is said in a session. The panel cannot control the other computer, and a card
+from another computer opens nothing.
+
+**How it is kept private:** it goes straight from one computer to the other,
+encrypted with a key that is only in the code, so treat a code like a password. It
+works on a home or office network and over Tailscale; addresses on the open
+internet are refused. An unused code expires after a day. **Remove** in the same
+menu cuts a computer off. Without any code made, the panel does not listen at all.
+
+The computer with the panel uses TCP port 47440. Windows may ask whether
+StatusBoard may use the network: allow *private* networks.
+
 ## Screenshots
 
 Everyone at work:
@@ -108,8 +162,9 @@ No programming needed. Pick your file from the
 | Mac with Apple silicon | `StatusBoard-macos-arm64.zip` |
 | Mac with an Intel processor | `StatusBoard-macos-x64.zip` |
 
-The panel shows what runs on the computer it is on. A Raspberry Pi with a long
-screen shows the Pi's own work, not that of another PC.
+The panel shows what runs on the computer it is on, plus any
+[others you add](#several-computers). So a Raspberry Pi with a long screen can show
+your PC's work.
 
 ### Windows
 
@@ -131,7 +186,9 @@ tar -xzf statusboard-linux-x64.tar.gz
 ```
 
 The panel fills your long screen, or opens as a normal window if there is none.
-Right-click it for the settings, including **Start at login**. For sounds it uses
+Right-click it for the settings, including its position and **Start at login**. On
+Wayland a program cannot choose its own place, so the sides, top and bottom need
+X11. For sounds it uses
 `paplay`, `pw-play` or `aplay`. For a click to bring another program forward it
 needs `xdotool`, and that only works on X11, not Wayland.
 
@@ -218,11 +275,11 @@ amber when something needs you. Hover it for the current status.
 
 - **Left-click:** show or hide the panel. Starting the program again also shows it.
 - **Right-click** (or right-click the panel): show/hide, **Screen** (automatic, or
-  any connected monitor by name), **Sounds**, always on top, start with Windows,
+  any connected monitor by name), **Position**, **Size**, **Computers**, **Sounds**, always on top, start with Windows,
   demo mode, the jobs folder, exit.
 
-A bar screen is filled completely; on a normal monitor the panel is a strip along
-the bottom. If its screen is switched off or unplugged, the panel hides and comes
+With **Position** on automatic, a bar screen is filled completely; on a normal
+monitor the panel is a strip along the bottom. If its screen is switched off or unplugged, the panel hides and comes
 back with it. **Show panel** borrows the main screen in the meantime. On a PC that
 has never had a bar screen, it starts as a strip on the main one.
 
@@ -247,10 +304,10 @@ or reported jobs.
 | Right | CPU, GPU, VRAM, RAM | the system and NVML |
 | Right | GPU and CPU temperature | the graphics driver; on Windows, a monitoring tool |
 
-When a list has more than four entries, turn the mouse wheel over it. It goes
+When a list is longer than its space, turn the mouse wheel over it. It goes
 back to the top after 30 seconds, or when a session finishes or needs you.
 
-Only Claude Code sessions on this PC are seen. Claude chat in the app or browser
+Only Claude Code sessions on this PC and on computers you have added are seen. Claude chat in the app or browser
 and cloud sessions are not detected.
 
 ## CPU temperature
@@ -275,10 +332,10 @@ published formats and has not been tried against the real programs.
 While anything is being worked on, the left column shows one worker per task
 (see [Who's who](#whos-who)). More than 12 shows "+N".
 
-Claude Code sessions are read directly, and so are Codex and Gemini CLI logs
-while those tools run (built from their source code, not yet tried against the
-real tools). Local models are recognised from their process, model file or
-server. Anything else, Grok for one, shows up when it reports itself with an
+Claude Code sessions are read directly, and so are those of Codex, Gemini CLI and
+Grok's command line while those tools run (built from their source code, not yet
+tried against the real tools). Local models are recognised from their process,
+model file or server. Anything else shows up when it reports itself with an
 `agent` field (see below). ChatGPT and Gemini in a browser are not detected.
 
 **Demo mode** (right-click menu) replaces real sessions and jobs with made-up
@@ -319,15 +376,27 @@ entries disappear after 10 minutes. Delete the file to remove one sooner.
 - `monitor`: `"auto"`, or the monitor picked in the menu
 - `hidden`: true keeps the panel out of sight; the tray icon stays
 - `topmost`, `chime`: true or false
+- `position`: `"auto"`, `"full"`, `"left"`, `"right"`, `"top"`, `"bottom"` or `"window"`
+- `side_width`, `strip_height`: how wide it is at a side, and how high at the top or
+  bottom
+- `text_size`: 1 is normal, 1.25 a quarter larger
+- `reserve`: true keeps other windows clear of it (Windows)
+- `view`: `"auto"`, `"all"`, `"this"`, or the computer picked in the menu
 - `done_minutes`: how long a finished Claude turn stays marked
 - `watch`: extra process names (no `.exe`) to show even at low load
 - `ignore`: process names never to show
 
+The other computers and their keys are in `.statusboard/links.json`. Keep that file
+to yourself.
+
 ## Other commands
 
 - `statusboard --quit` closes the panel
+- `statusboard --invite` prints a code for another computer
+- `statusboard --share <code>` sends to that panel without opening one here
 - `statusboard --dump file.txt` writes one sample of the data as text
-- `statusboard --render panel.png` (Linux and macOS) draws one frame to a picture
+- `statusboard --render panel.png` (Linux and macOS) draws one frame to a picture;
+  `--size 400x1040` sets its size
 
 ## Licence
 

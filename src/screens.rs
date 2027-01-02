@@ -12,7 +12,11 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::core::{BOOL, PCWSTR};
 
-/// A screen at least this many times wider than tall counts as a bar screen.
+use crate::config::{Config, Position};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+
+/// A screen at least this many times longer one way than the other counts as a
+/// bar screen.
 const LONG_ASPECT: f32 = 3.0;
 
 #[derive(Clone, Debug, Default)]
@@ -25,6 +29,8 @@ pub struct Screen {
     /// What the monitor calls itself, empty if it does not say.
     pub name: String,
     pub main: bool,
+    /// Pixels to one of Windows' own units.
+    pub dpi: f32,
 }
 
 impl Screen {
@@ -34,13 +40,37 @@ impl Screen {
 
     fn aspect(&self) -> f32 {
         let (w, h) = self.size();
-        w as f32 / h.max(1) as f32
+        w.max(h) as f32 / w.min(h).max(1) as f32
     }
 
-    /// Where the panel sits on this screen: all of a bar screen, otherwise a
-    /// strip along the bottom.
-    pub fn area(&self) -> RECT {
-        if self.aspect() >= LONG_ASPECT { self.rect } else { strip(self.work) }
+    /// How many pixels the panel reaches in from the edge it is at.
+    pub fn reach(&self, cfg: &Config) -> i32 {
+        let (w, h) = self.size();
+        match cfg.position {
+            Position::Left | Position::Right => ((cfg.side_width * self.dpi) as i32).min(w * 9 / 10),
+            _ => ((cfg.strip_height * self.dpi) as i32).min(h * 9 / 10),
+        }
+    }
+
+    /// Where the panel sits on this screen. Left to itself it takes all of a
+    /// bar screen, otherwise a strip along the bottom.
+    pub fn area(&self, cfg: &Config) -> RECT {
+        let (work, reach) = (self.work, self.reach(cfg));
+        match cfg.position {
+            Position::Auto if self.aspect() >= LONG_ASPECT => self.rect,
+            Position::Auto => strip(work),
+            Position::Full => self.rect,
+            Position::Left => RECT { right: work.left + reach, ..work },
+            Position::Right => RECT { left: work.right - reach, ..work },
+            Position::Top => RECT { bottom: work.top + reach, ..work },
+            Position::Bottom => RECT { top: work.bottom - reach, ..work },
+            Position::Window => {
+                let fit = |units: f32, room: i32| ((units * self.dpi) as i32).min(room * 9 / 10);
+                let (w, h) = (fit(960.0, work.right - work.left), fit(600.0, work.bottom - work.top));
+                let (left, top) = ((work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2);
+                RECT { left, top, right: left + w, bottom: top + h }
+            }
+        }
     }
 
     /// How the screen is listed in the menu.
@@ -75,6 +105,11 @@ unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, data:
                 name: String::new(),
                 // MONITORINFOF_PRIMARY
                 main: info.monitorInfo.dwFlags & 1 != 0,
+                dpi: {
+                    let (mut x, mut y) = (96, 96);
+                    let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+                    x as f32 / 96.0
+                },
             };
             list.push((screen, text(&info.szDevice)));
         }
@@ -173,9 +208,17 @@ fn strip(work: RECT) -> RECT {
 }
 
 /// Where to go when there has never been a screen of its own: the main one.
-pub fn fallback(screens: &[Screen]) -> RECT {
-    let main = screens.iter().find(|s| s.main).map(|s| s.work);
-    strip(main.unwrap_or(RECT { left: 0, top: 0, right: 1920, bottom: 1040 }))
+pub fn fallback(screens: &[Screen]) -> Option<usize> {
+    screens.iter().position(|s| s.main).or((!screens.is_empty()).then_some(0))
+}
+
+/// Whether enough of a window is on some screen to get hold of it.
+pub fn reachable(screens: &[Screen], r: RECT) -> bool {
+    screens.iter().any(|s| {
+        let wide = r.right.min(s.rect.right) - r.left.max(s.rect.left);
+        let high = r.bottom.min(s.rect.bottom) - r.top.max(s.rect.top);
+        wide >= 80 && high >= 40
+    })
 }
 
 #[cfg(test)]
@@ -184,7 +227,7 @@ mod tests {
 
     fn screen(left: i32, w: i32, h: i32, id: &str) -> Screen {
         let rect = RECT { left, top: 0, right: left + w, bottom: h };
-        Screen { rect, work: rect, id: id.into(), ..Default::default() }
+        Screen { rect, work: rect, id: id.into(), dpi: 1.0, ..Default::default() }
     }
 
     #[test]
@@ -205,7 +248,29 @@ mod tests {
 
     #[test]
     fn a_bar_screen_is_filled_and_others_get_a_strip() {
-        assert_eq!(screen(0, 1920, 440, "BAR").area(), RECT { left: 0, top: 0, right: 1920, bottom: 440 });
-        assert_eq!(screen(0, 1920, 1080, "X").area(), RECT { left: 320, top: 787, right: 1600, bottom: 1080 });
+        let cfg = Config::default();
+        assert_eq!(screen(0, 1920, 440, "BAR").area(&cfg), RECT { left: 0, top: 0, right: 1920, bottom: 440 });
+        assert_eq!(screen(0, 440, 1920, "TALL").area(&cfg), RECT { left: 0, top: 0, right: 440, bottom: 1920 });
+        assert_eq!(screen(0, 1920, 1080, "X").area(&cfg), RECT { left: 320, top: 787, right: 1600, bottom: 1080 });
+    }
+
+    #[test]
+    fn positions_leave_the_taskbar_alone() {
+        let mut s = screen(1920, 2560, 1440, "X");
+        (s.work.bottom, s.dpi) = (1380, 1.25);
+        let at = |position| s.area(&Config { position, ..Config::default() });
+        assert_eq!(at(Position::Left), RECT { left: 1920, top: 0, right: 2420, bottom: 1380 });
+        assert_eq!(at(Position::Right), RECT { left: 3980, top: 0, right: 4480, bottom: 1380 });
+        assert_eq!(at(Position::Top), RECT { left: 1920, top: 0, right: 4480, bottom: 250 });
+        assert_eq!(at(Position::Bottom), RECT { left: 1920, top: 1130, right: 4480, bottom: 1380 });
+        assert_eq!(at(Position::Full), s.rect);
+        // Nobody can drag a panel until it covers everything.
+        let wide = Config { position: Position::Left, side_width: 4000.0, ..Config::default() };
+        assert_eq!(s.area(&wide).right - 1920, 2304);
+        assert!(reachable(&[s.clone()], at(Position::Window)));
+        let low = screen(0, 1920, 440, "BAR");
+        let own = low.area(&Config { position: Position::Window, ..Config::default() });
+        assert!(own.top >= 0 && own.bottom <= 440);
+        assert!(!reachable(&[s], RECT { left: 0, top: 0, right: 1900, bottom: 900 }));
     }
 }

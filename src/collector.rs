@@ -3,7 +3,8 @@
 use crate::claude::{self, ClaudeReader};
 use crate::config::Config;
 use crate::gpu::Gpu;
-use crate::model::{Agent, Snapshot, Target, now_ms};
+use crate::link::Link;
+use crate::model::{Agent, Computer, Meters, Snapshot, THIS, Target, now_ms};
 use crate::procs::Procs;
 use crate::{demo, jobs, others, services, temps};
 use std::collections::{HashMap, VecDeque};
@@ -11,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const HISTORY: usize = 90;
+pub const HISTORY: usize = 90;
 const PERIOD: Duration = Duration::from_millis(1000);
 
 pub struct Collector {
@@ -22,6 +23,8 @@ pub struct Collector {
     services: Vec<crate::model::Service>,
     tick: u64,
     started_ms: u64,
+    /// What this computer is called.
+    name: String,
 }
 
 impl Collector {
@@ -36,10 +39,12 @@ impl Collector {
             services: Vec::new(),
             tick: 0,
             started_ms: now_ms(),
+            name: sysinfo::System::host_name().unwrap_or_else(|| "This computer".into()),
         }
     }
 
-    pub fn sample(&mut self, cfg: &Config) -> Snapshot {
+    /// What this computer is doing.
+    fn sample(&mut self, cfg: &Config) -> Snapshot {
         self.procs.refresh();
 
         let mut live = claude::session_files();
@@ -69,7 +74,10 @@ impl Collector {
                 s.target = Target::Window { pids: self.procs.chain(pid), hint: s.title.clone() };
             }
         }
-        sessions.sort_by(|a, b| a.state.cmp(&b.state).then(b.since_ms.cmp(&a.since_ms)));
+        for (mut s, pid) in others::grok(&|pid| self.procs.is_grok(pid), done_ms) {
+            s.target = Target::Window { pids: self.procs.chain(pid), hint: s.folder.clone() };
+            sessions.push(s);
+        }
 
         let owners: HashMap<u32, String> = live
             .iter()
@@ -103,7 +111,6 @@ impl Collector {
                 job.target = s.target.clone();
             }
         }
-        all_jobs.sort_by_key(|j| j.state);
         let totals = self.gpu.totals();
         let (ram_used, ram_total) = self.procs.ram();
         let cpu = self.procs.cpu();
@@ -118,36 +125,49 @@ impl Collector {
             ratio(ram_used, ram_total),
         ]);
 
+        let meters = Meters {
+            cpu,
+            cpu_temp: temps::cpu(&|name| self.procs.is_running(name)),
+            ram_used,
+            gpu: totals.load,
+            vram_used: totals.vram_used,
+            vram_total: totals.vram_total,
+            gpu_temp: totals.temp,
+            gpu_watts: totals.watts,
+            history: self.history.clone(),
+        };
         let mut snapshot = Snapshot {
             demo: false,
             sessions,
             jobs: all_jobs,
             services: self.services.clone(),
-            meters: crate::model::Meters {
-                cpu,
-                cpu_temp: temps::cpu(&|name| self.procs.is_running(name)),
-                ram_used,
-                gpu: totals.load,
-                vram_used: totals.vram_used,
-                vram_total: totals.vram_total,
-                gpu_temp: totals.temp,
-                history: self.history.clone(),
-            },
+            computers: vec![Computer { id: THIS.into(), name: self.name.clone(), away: None, meters }],
         };
+        snapshot.sort();
+        snapshot
+    }
+
+    /// A sample as the panel shows it: with the other computers, or the demo's.
+    pub fn shown(&mut self, cfg: &Config, link: &Link) -> Snapshot {
+        let mut snapshot = self.sample(cfg);
+        link.publish(&snapshot);
         if cfg.demo {
             demo::apply(&mut snapshot, self.started_ms, now_ms());
+        } else {
+            link.merge(&mut snapshot);
         }
         snapshot
     }
 }
 
-pub fn spawn(shared: Arc<Mutex<Snapshot>>, config: Arc<Mutex<Config>>) {
+pub fn spawn(shared: Arc<Mutex<Snapshot>>, config: Arc<Mutex<Config>>, link: Arc<Link>) {
+    link.start();
     thread::spawn(move || {
         let mut collector = Collector::new();
         loop {
             let started = Instant::now();
             let cfg = config.lock().map(|c| c.clone()).unwrap_or_default();
-            let snapshot = collector.sample(&cfg);
+            let snapshot = collector.shown(&cfg, &link);
             if let Ok(mut s) = shared.lock() {
                 *s = snapshot;
             }

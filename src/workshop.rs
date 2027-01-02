@@ -40,7 +40,7 @@ pub fn crew(s: &Snapshot) -> Vec<Worker> {
     // A model server's process and its "busy" report are one worker, keyed by
     // the server so that it stays the same whichever is noticed first.
     let mut busy: Vec<&Service> = s.services.iter().filter(|x| x.busy).collect();
-    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut seen: HashMap<(&str, &str), usize> = HashMap::new();
     let mut number = |name| {
         let n = seen.entry(name).or_default();
         *n += 1;
@@ -52,31 +52,31 @@ pub fn crew(s: &Snapshot) -> Vec<Worker> {
             continue;
         }
         // A tool whose session is already listed would otherwise appear twice.
-        let listed = matches!(j.agent, Agent::Gpt | Agent::Gemini)
+        let listed = matches!(j.agent, Agent::Gpt | Agent::Gemini | Agent::Grok)
             && j.cpu.is_some()
             && j.server.is_empty()
-            && s.sessions.iter().any(|x| x.agent == j.agent && x.state == State::Working);
+            && s.sessions.iter().any(|x| x.agent == j.agent && x.on == j.on && x.state == State::Working);
         if listed {
             continue;
         }
         let mut agent = j.agent;
         let key = if j.server.is_empty() {
-            format!("job/{}/{}", j.title, j.since_ms)
+            format!("job/{}/{}/{}", j.on, j.title, j.since_ms)
         } else {
             // The server may know which model is loaded when the process does not.
             if agent == Agent::Llama {
-                let known = s.services.iter().find(|x| x.name == j.server && x.agent != Agent::Llama);
+                let known = s.services.iter().find(|x| x.name == j.server && x.on == j.on && x.agent != Agent::Llama);
                 agent = known.map_or(agent, |x| x.agent);
             }
-            if let Some(at) = busy.iter().position(|x| x.name == j.server) {
+            if let Some(at) = busy.iter().position(|x| x.name == j.server && x.on == j.on) {
                 busy.remove(at);
             }
-            format!("model/{}/{}", j.server, number(j.server))
+            format!("model/{}/{}/{}", j.on, j.server, number((&j.on, j.server)))
         };
         out.push(Worker { key, agent, helper: false, waiting: j.state == State::Waiting, target: j.target.clone() });
     }
     for x in busy {
-        let key = format!("model/{}/{}", x.name, number(x.name.as_str()));
+        let key = format!("model/{}/{}/{}", x.on, x.name, number((&x.on, x.name.as_str())));
         out.push(Worker { key, agent: x.agent, helper: false, waiting: false, target: x.target.clone() });
     }
     // Two tasks with one name must not move in lockstep.
@@ -174,7 +174,10 @@ pub fn places(count: usize, area: (f32, f32, f32, f32)) -> Vec<(f32, f32, f32, f
     if slots == 0 {
         return Vec::new();
     }
-    let (cols, cell) = grid(slots);
+    let (cols, most) = grid(slots);
+    // A smaller floor has smaller workers.
+    let room = (area.2 / (GRID_W * cols as f32)).min(area.3 / (GRID_H * slots.div_ceil(cols) as f32));
+    let cell = most.min((room * 2.0).floor() / 2.0).max(1.0);
     let (w, h) = (GRID_W * cell, GRID_H * cell);
     let top = (area.1 + (area.3 - h * slots.div_ceil(cols) as f32) / 2.0).round();
     (0..slots)
@@ -318,16 +321,16 @@ fn question(p: &Pen, t: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Job, Session, Target};
+    use crate::model::{Job, Session, THIS, Target};
 
     fn session(id: &str, agent: Agent, state: State, agents: usize) -> Session {
         let empty = String::new;
-        Session { id: id.into(), title: empty(), folder: empty(), state, activity: empty(), since_ms: 0, took_ms: None, agents, agent, target: Target::Nowhere }
+        Session { on: THIS.into(), id: id.into(), title: empty(), folder: empty(), state, activity: empty(), since_ms: 0, took_ms: None, agents, agent, target: Target::Nowhere }
     }
 
     fn process(agent: Agent) -> Job {
         let empty = String::new;
-        Job { title: empty(), detail: empty(), state: State::Working, since_ms: 0, progress: None, cpu: Some(1.0), gpu: None, agent, server: "", kind: Kind::Ai, target: Target::Nowhere }
+        Job { on: THIS.into(), title: empty(), detail: empty(), state: State::Working, since_ms: 0, progress: None, cpu: Some(1.0), gpu: None, agent, server: "", kind: Kind::Ai, target: Target::Nowhere }
     }
 
     #[test]
@@ -338,7 +341,7 @@ mod tests {
                 session("b", Agent::Gemini, State::Waiting, 0),
                 session("c", Agent::Claude, State::Done, 0),
             ],
-            services: vec![Service { target: Target::Nowhere, name: "llama".into(), busy: true, detail: String::new(), agent: Agent::Qwen }],
+            services: vec![Service { on: THIS.into(), target: Target::Nowhere, name: "llama".into(), busy: true, detail: String::new(), agent: Agent::Qwen }],
             ..Default::default()
         };
         let cast: Vec<(Agent, bool, bool)> = crew(&s).iter().map(|w| (w.agent, w.helper, w.waiting)).collect();
@@ -356,12 +359,12 @@ mod tests {
 
     #[test]
     fn a_model_process_and_its_server_are_one_worker() {
-        let server = |name: &str, busy, agent| Service { name: name.into(), busy, detail: String::new(), agent, target: Target::Nowhere };
+        let server = |name: &str, busy, agent| Service { on: THIS.into(), name: name.into(), busy, detail: String::new(), agent, target: Target::Nowhere };
         let process_of = |agent, server| Job { server, ..process(agent) };
         let cast = |jobs, services| -> Vec<(String, Agent)> {
             crew(&Snapshot { jobs, services, ..Default::default() }).into_iter().map(|w| (w.key, w.agent)).collect()
         };
-        let one = |agent| vec![("model/llama.cpp/1".to_string(), agent)];
+        let one = |agent| vec![("model/this/llama.cpp/1".to_string(), agent)];
         let busy = || vec![server("llama.cpp", true, Agent::DeepSeek)];
         assert_eq!(cast(vec![process_of(Agent::Llama, "llama.cpp")], busy()), one(Agent::DeepSeek));
         assert_eq!(cast(vec![], busy()), one(Agent::DeepSeek));

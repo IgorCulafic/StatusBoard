@@ -2,7 +2,7 @@
 //! Shapes come from `tiny-skia`, letters from a font already on the system.
 
 use crate::panel::Panel;
-use crate::render::{self, Align, BG, DESIGN_HEIGHT, Font, Frame, Hit, Rect, Surface};
+use crate::render::{self, Align, BG, Drawn, Font, Frame, Rect, Space, Surface};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
@@ -204,35 +204,51 @@ impl Surface for Soft<'_> {
 }
 
 /// Paint a frame to fill the picture, then anything `over` adds on top.
-pub fn draw(picture: &mut Pixmap, fonts: &Fonts, frame: &Frame, over: impl FnOnce(&dyn Surface, f32)) -> Vec<Hit> {
+pub fn draw(
+    picture: &mut Pixmap,
+    fonts: &Fonts,
+    space: &Space,
+    frame: &Frame,
+    over: impl FnOnce(&dyn Surface),
+) -> Drawn {
     let channel = |shift: u32| (BG >> shift) as u8;
     picture.fill(Color::from_rgba8(channel(16), channel(8), channel(0), 255));
-    let scale = picture.height() as f32 / DESIGN_HEIGHT;
-    let width = picture.width() as f32 / scale;
-    let soft = Soft { picture: RefCell::new(picture), scale, fonts };
-    let hits = render::draw(&soft, width, frame);
-    over(&soft, width);
-    hits
+    let soft = Soft { picture: RefCell::new(picture), scale: space.scale, fonts };
+    let drawn = render::draw(&soft, space, frame);
+    over(&soft);
+    drawn
 }
 
-/// `--render`: one frame of the real panel saved as a PNG, with no window.
-pub fn snapshot(path: &str, demo: bool) -> Result<(), String> {
+/// `--render`: one frame of the real panel for each size, saved as a PNG, with
+/// no window. The size is added to the file name if there are several.
+pub fn snapshot(path: &str, demo: bool, view: Option<&str>, sizes: &[(u32, u32)]) -> Result<(), String> {
     let mut cfg = crate::config::Config::load();
     cfg.demo |= demo;
     let data = crate::settled(&cfg);
     let fonts = Fonts::load()?;
-    let mut picture = Pixmap::new(1920, 440).ok_or("no memory for the picture")?;
     let mut panel = Panel::new();
+    panel.view = render::View::from_name(view.unwrap_or(&cfg.view));
     // The workers drop in when first seen, so look again once they have landed.
     panel.frame(&data);
     std::thread::sleep(std::time::Duration::from_secs(1));
-    draw(&mut picture, &fonts, &panel.frame(&data), |_, _| {});
-    picture.save_png(path).map_err(|e| e.to_string())
+    for &(width, height) in sizes {
+        let mut picture = Pixmap::new(width, height).ok_or("that is not a size for a picture")?;
+        let space = Space::of(width, height, 1.0, cfg.text_size);
+        draw(&mut picture, &fonts, &space, &panel.frame(&data), |_| {});
+        let path = match sizes {
+            [_] => path.to_string(),
+            _ => format!("{}-{width}x{height}.png", path.trim_end_matches(".png")),
+        };
+        picture.save_png(path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Agent, Computer, Job, Kind, Meters, Service, Session, Snapshot, State, THIS, Target};
+    use crate::render::View;
 
     #[test]
     fn draws_text_that_stays_in_its_box() {
@@ -245,5 +261,122 @@ mod tests {
             picture.pixels().iter().enumerate().filter(|(_, p)| p.red() > 0).map(|(i, _)| (i % 400, i / 400)).collect();
         assert!(lit.len() > 100);
         assert!(lit.iter().all(|&(x, y)| (20..120).contains(&x) && (20..60).contains(&y)));
+    }
+
+    /// A panel with this many of everything, all of which can be clicked.
+    fn busy(sessions: usize, jobs: usize, computers: usize) -> Snapshot {
+        let on = |i: usize| if i % computers == 0 { THIS.to_string() } else { format!("c{}", i % computers) };
+        let target = |kind: &str, i: usize| Target::Open(format!("{kind}{i}"));
+        let states = [State::Waiting, State::Working, State::Done, State::Idle];
+        let agents = [Agent::Claude, Agent::Gpt, Agent::Grok];
+        let meters = Meters {
+            cpu: 100.0,
+            cpu_temp: Some(101.0),
+            ram_used: 128 << 30,
+            gpu: Some(100.0),
+            vram_used: 23 << 30,
+            vram_total: 24 << 30,
+            gpu_temp: Some(88),
+            gpu_watts: Some(450.0),
+            history: (0..90).map(|i| [0.5 + 0.5 * (i as f32 / 9.0).sin(); 4]).collect(),
+        };
+        let mut s = Snapshot {
+            sessions: (0..sessions)
+                .map(|i| Session {
+                    on: on(i),
+                    target: target("s", i),
+                    agent: agents[i % 3],
+                    id: format!("s{i}"),
+                    title: format!("Session {i} with a rather long title that goes on"),
+                    folder: "a-folder".into(),
+                    state: states[i % 4],
+                    activity: "Running: cargo build --release --target x86_64".into(),
+                    since_ms: crate::model::now_ms() - 5_000_000,
+                    took_ms: Some(754_000),
+                    agents: 0,
+                })
+                .collect(),
+            jobs: (0..jobs)
+                .map(|i| Job {
+                    on: on(i),
+                    target: target("j", i),
+                    agent: Agent::Other,
+                    kind: Kind::Work,
+                    server: "",
+                    title: format!("Video encode · holiday-{i}-final.mp4"),
+                    detail: "for a session with a long name · 3 processes".into(),
+                    state: State::Working,
+                    since_ms: crate::model::now_ms() - 400_000,
+                    progress: Some(0.4),
+                    cpu: Some(100.0),
+                    gpu: Some(100.0),
+                })
+                .collect(),
+            services: (0..2)
+                .map(|i| Service {
+                    on: THIS.into(),
+                    target: target("v", i),
+                    agent: Agent::Qwen,
+                    name: "llama.cpp".into(),
+                    busy: i == 0,
+                    detail: "Qwen3-30B-Q4_K_M".into(),
+                })
+                .collect(),
+            computers: (0..computers)
+                .map(|i| Computer {
+                    id: on(i),
+                    name: format!("COMPUTER-{i}"),
+                    away: (i == 2).then_some(0),
+                    meters: meters.clone(),
+                })
+                .collect(),
+            ..Snapshot::default()
+        };
+        s.sort();
+        s
+    }
+
+    /// With `LAYOUTS=<folder>` it also saves what it drew.
+    #[test]
+    fn nothing_overlaps_or_leaves_the_panel() {
+        let save = std::env::var("LAYOUTS").ok();
+        let fonts = Fonts::load().expect("this system has fonts");
+        let sizes = [
+            (1920, 440), (1280, 293), (1480, 320), (1920, 200), (1280, 150), (2560, 290), (320, 1040), (400, 1040),
+            (520, 1040), (360, 700), (1080, 1920), (440, 1920), (1920, 1080), (1280, 720), (1024, 768), (800, 900),
+            (2560, 1080), (3840, 1100),
+        ];
+        for (sessions, jobs, computers) in [(0, 0, 1), (3, 2, 1), (14, 11, 1), (5, 4, 2), (14, 11, 3), (14, 11, 9)] {
+            let data = busy(sessions, jobs, computers);
+            for (width, height) in sizes {
+                for view in [View::Auto, View::All, View::One("c1".into())] {
+                    let mut panel = Panel::new();
+                    panel.view = view.clone();
+                    let space = Space::of(width, height, 1.0, 1.0);
+                    let mut picture = Pixmap::new(width, height).unwrap();
+                    let drawn = draw(&mut picture, &fonts, &space, &panel.frame(&data), |_| {});
+                    let case = format!("{width}x{height} {sessions}-{jobs}-{computers} {view:?}");
+                    if let Some(folder) = &save {
+                        let name = case.replace([' ', '"', '(', ')'], "-");
+                        picture.save_png(format!("{folder}/{name}.png")).unwrap();
+                    }
+                    for (i, hit) in drawn.hits.iter().enumerate() {
+                        let (x, y, w, h) = hit.area;
+                        let inside = x >= 0.0 && y >= 0.0 && x + w <= space.width && y + h <= space.height;
+                        assert!(inside && w > 30.0 && h > 15.0, "{case}: {:?} at {:?}", hit.target, hit.area);
+                        for other in &drawn.hits[..i] {
+                            let (ox, oy, ow, oh) = other.area;
+                            // A hair's breadth is rounding.
+                            let apart = x + 0.5 >= ox + ow || ox + 0.5 >= x + w || y + 0.5 >= oy + oh || oy + 0.5 >= y + h;
+                            assert!(apart, "{case}: {:?} {:?} over {:?} {:?}", hit.target, hit.area, other.target, other.area);
+                        }
+                    }
+                    for list in &drawn.lists {
+                        let a = list.area;
+                        assert!(a.w > 200.0 && a.y + a.h <= space.height, "{case}: {list:?}");
+                    }
+                }
+            }
+        }
     }
 }

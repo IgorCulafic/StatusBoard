@@ -1,8 +1,9 @@
 //! What the panel remembers from one frame to the next, on every system: what
 //! just finished, how far the lists are scrolled and where the mouse is.
 
+use crate::link::{Link, Sending};
 use crate::model::{Snapshot, State, Target};
-use crate::render::{self, Column, Frame, Hit, JOB_ROWS, SESSION_ROWS};
+use crate::render::{self, Column, Drawn, Frame, View};
 use crate::{sound, workshop};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -12,20 +13,57 @@ pub const SLOW_MS: u32 = 500;
 const FLASH_SECONDS: f32 = 6.0;
 /// A scrolled list goes back to the top, where the urgent things are.
 const SCROLL_HOLD_SECONDS: u64 = 30;
+const NOTICE_SECONDS: u64 = 9;
+
+/// Put a code for another computer on the clipboard, and say what to do with it.
+pub fn copy_code(link: &Link) -> String {
+    let copied = link.invite().and_then(|code| {
+        let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+        clipboard.set_text(code).map_err(|e| e.to_string())?;
+        Ok(clipboard)
+    });
+    match copied {
+        Ok(clipboard) => {
+            // On Linux what was copied is gone as soon as nobody holds on to it.
+            std::mem::forget(clipboard);
+            "Code copied. On the other computer, open StatusBoard and choose Computers, \
+             Paste a code. If this computer asks about the network, allow private networks. \
+             Keep the code to yourself: it is a key."
+                .into()
+        }
+        Err(e) => format!("Could not copy a code ({e}). In a terminal, statusboard --invite prints one."),
+    }
+}
+
+/// Start sending to the panel whose code is on the clipboard.
+pub fn paste_code(link: &Link) -> String {
+    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+    match link.join(&text) {
+        Ok(name) => format!("Sending to {name}: what runs on this computer, its load and its temperatures."),
+        Err(e) => e,
+    }
+}
+
+/// How a panel this computer sends to is listed in the menu.
+pub fn sending_label(to: &Sending) -> String {
+    format!("Stop sending to {} ({})", to.name, if to.connected { "connected" } else { "trying to connect" })
+}
 
 pub struct Panel {
     started: Instant,
     last_states: HashMap<String, State>,
     flash: Option<(State, Instant)>,
-    session_scroll: usize,
-    job_scroll: usize,
+    /// The first item shown of each `Column`.
+    scroll: [usize; 3],
     /// Wheel movement not yet worth a whole row, in 120ths of a notch.
     wheel: i32,
     scrolled_at: Instant,
     /// When each pixel worker appeared, so new ones can drop in.
     born: HashMap<String, f32>,
-    /// What can be clicked, as last painted.
-    pub hits: Vec<Hit>,
+    notice: Option<(String, Instant)>,
+    /// What can be clicked and scrolled, as last painted.
+    pub drawn: Drawn,
+    pub view: View,
     /// Where the mouse is, in design units, while it is over the panel.
     pub pointer: Option<(f32, f32)>,
 }
@@ -36,12 +74,13 @@ impl Panel {
             started: Instant::now(),
             last_states: HashMap::new(),
             flash: None,
-            session_scroll: 0,
-            job_scroll: 0,
+            scroll: [0; 3],
             wheel: 0,
             scrolled_at: Instant::now(),
             born: HashMap::new(),
-            hits: Vec::new(),
+            notice: None,
+            drawn: Drawn::default(),
+            view: View::Auto,
             pointer: None,
         }
     }
@@ -61,7 +100,7 @@ impl Panel {
         }
         if let Some(state) = event {
             self.flash = Some((state, Instant::now()));
-            self.session_scroll = 0;
+            self.scroll[Column::Sessions as usize] = 0;
             if chime {
                 sound::play(if state == State::Waiting { sound::Sound::NeedsYou } else { sound::Sound::Finished });
             }
@@ -71,11 +110,11 @@ impl Panel {
         }
 
         if self.scrolled_at.elapsed().as_secs() >= SCROLL_HOLD_SECONDS {
-            (self.session_scroll, self.job_scroll) = (0, 0);
+            self.scroll = [0; 3];
         }
-        // Lists shrink as things finish.
-        self.session_scroll = render::scrolled(self.session_scroll, 0, snapshot.sessions.len(), SESSION_ROWS);
-        self.job_scroll = render::scrolled(self.job_scroll, 0, snapshot.jobs.len(), JOB_ROWS);
+        if self.notice.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs() >= NOTICE_SECONDS) {
+            self.notice = None;
+        }
 
         self.flash.is_some()
             || snapshot.sessions.iter().any(|s| matches!(s.state, State::Working | State::Waiting))
@@ -101,31 +140,31 @@ impl Panel {
             born: &self.born,
             time,
             flash,
-            session_scroll: self.session_scroll,
-            job_scroll: self.job_scroll,
+            scroll: self.scroll,
+            view: &self.view,
+            notice: self.notice.as_ref().map(|(text, _)| text.as_str()),
             pointer: self.pointer,
         }
     }
 
     /// Where a click at a point leads, if anywhere.
     pub fn target(&self, point: (f32, f32)) -> Option<Target> {
-        render::hit_at(&self.hits, point).map(|h| h.target.clone())
+        render::hit_at(&self.drawn.hits, point).map(|h| h.target.clone())
     }
 
-    /// The mouse wheel over one of the lists: 120 a notch, positive is up.
-    pub fn wheel(&mut self, column: Column, delta: i32, snapshot: &Snapshot) {
+    /// Tell the user something for a while, across the middle of the panel.
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), Instant::now()));
+    }
+
+    /// The mouse wheel at a point: 120 a notch, positive is up.
+    pub fn wheel(&mut self, point: (f32, f32), delta: i32) {
+        let Some(list) = self.drawn.lists.iter().find(|l| l.area.contains(point)) else { return };
         self.wheel += delta;
-        let rows_down = -(self.wheel / 120);
+        let down = -(self.wheel / 120);
         self.wheel %= 120;
-        match column {
-            Column::Sessions => {
-                let total = snapshot.sessions.len();
-                self.session_scroll = render::scrolled(self.session_scroll, rows_down, total, SESSION_ROWS)
-            }
-            Column::Jobs => {
-                self.job_scroll = render::scrolled(self.job_scroll, rows_down, snapshot.jobs.len(), JOB_ROWS)
-            }
-        }
+        let first = &mut self.scroll[list.column as usize];
+        *first = list.scrolled(*first, down);
         self.scrolled_at = Instant::now();
     }
 }

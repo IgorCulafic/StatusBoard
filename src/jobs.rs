@@ -6,7 +6,7 @@
 //! gemini, qwen, ...) picks which character works on it. `open` is a web
 //! address or folder to go to when the card is clicked.
 
-use crate::model::{Agent, Job, Kind, State, Target, clip, millis, now_ms};
+use crate::model::{Agent, Job, Kind, State, THIS, Target, clip, millis, now_ms};
 use serde_json::Value;
 use std::fs;
 
@@ -49,6 +49,7 @@ pub fn read() -> Vec<Job> {
                 .map(str::to_string)
                 .unwrap_or_else(|| e.path().file_stem().unwrap_or_default().to_string_lossy().into_owned());
             Some(Job {
+                on: THIS.into(),
                 target: open_target(v["open"].as_str().unwrap_or("")),
                 server: "",
                 agent: Agent::from_name(v["agent"].as_str().unwrap_or("")),
