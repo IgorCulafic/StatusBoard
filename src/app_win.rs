@@ -81,7 +81,8 @@ struct App {
     /// "Show" was asked for while its screen is off, so borrow another.
     forced: bool,
     dock: dock::Dock,
-    /// It is being dragged, so it is not to be put back in its place.
+    /// It is being dragged or its menu is open, so it is not to be put back in
+    /// its place: on top of everything would be on top of the menu too.
     held: bool,
 }
 
@@ -275,7 +276,7 @@ fn tick(hwnd: HWND) {
             app.interval = interval;
             unsafe { SetTimer(Some(hwnd), TIMER, interval, None) };
         }
-        app.last_placed.elapsed().as_secs() >= 5
+        !app.held && app.last_placed.elapsed().as_secs() >= 5
     });
     let check = replace == Some(true);
     if check {
@@ -594,7 +595,9 @@ fn menu(hwnd: HWND) {
         let _ = GetCursorPos(&mut p);
         // Without this the menu would not close when clicking elsewhere.
         let _ = SetForegroundWindow(hwnd);
+        with_app(|app| app.held = true);
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, hwnd, None);
+        with_app(|app| app.held = false);
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
         chosen.0 as usize
